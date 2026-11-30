@@ -84,6 +84,7 @@ describe('toolchain', () => {
     const t = new Toolchain(dir, () => undefined, offline);
     const model = MODELS[0]!.id;
     expect(t.status(model).ready).toBe(false);
+    expect(t.status(model).tools[1]).toMatchObject({ id: 'whisper-cli', state: 'missing', path: null });
     fakeTool(dir, 'whisper-cli', 'Release');
     writeFileSync(join(pathDir, exeName('ffmpeg')), '', { mode: 0o755 });
     fakeModel(dir, model);
@@ -93,7 +94,9 @@ describe('toolchain', () => {
       ['ffmpeg', 'ready', 'path'],
       ['whisper-cli', 'ready', 'app'],
     ]);
+    expect(Object.fromEntries(s.tools.map((x) => [x.id, x.path]))).toEqual(t.tools());
     expect(s.models.find((m) => m.id === model)?.state).toBe('ready');
+    expect(s.models.every((m) => m.path === null)).toBe(true);
     expect(s.models.map((m) => m.score)).toEqual(MODELS.map((m) => m.score));
     expect(s.tools.map((x) => x.score)).toEqual([null, null]);
     expect(t.status(MODELS[1]!.id).ready).toBe(false);
@@ -148,10 +151,11 @@ describe('toolchain', () => {
     fakeTool(dir, 'whisper-cli');
     const t = new Toolchain(dir, () => undefined, offline, undefined, () => ffmpeg);
     expect(t.tools()?.ffmpeg).toBe(ffmpeg);
-    expect(t.status(null).tools[0]).toMatchObject({ source: 'custom', state: 'ready' });
+    expect(t.status(null).tools[0]).toMatchObject({ source: 'custom', state: 'ready', path: ffmpeg });
     rmSync(ffmpeg);
-    expect(t.tools()?.ffmpeg).toBe(join(dir, 'ffmpeg', exeName('ffmpeg')));
-    expect(t.status(null).tools[0]).toMatchObject({ source: 'app', state: 'ready', error: 'The selected FFmpeg executable is unavailable.' });
+    const installed = join(dir, 'ffmpeg', exeName('ffmpeg'));
+    expect(t.tools()?.ffmpeg).toBe(installed);
+    expect(t.status(null).tools[0]).toMatchObject({ source: 'app', state: 'ready', path: installed, error: expect.stringContaining(ffmpeg) });
   });
 
   it('names the GPU support each system has, and how to install the programs where it can’t', () => {

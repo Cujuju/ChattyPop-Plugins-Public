@@ -2,6 +2,7 @@ import { For, Index, Show, type JSX } from 'solid-js';
 import { AUTO_KINDS, type Acceleration, type AutoKind, type InstallItem, type ModelScore, type ToolBuild } from '../shared/types';
 import {
   cancelTranscriptionItem,
+  checkingPrograms,
   chooseFfmpeg,
   clearFfmpegPath,
   deleteTranscriptionModel,
@@ -43,7 +44,6 @@ function scoreText(s: ModelScore, build: ToolBuild): string {
   return `Accuracy ${s.accuracy}% · ${s.speed[build]}× real time (${BUILD_LABEL[build]})`;
 }
 
-/** What an item's state reads as; tools also say where the program came from and which build it is. */
 function stateText(item: InstallItem): string {
   switch (item.state) {
     case 'downloading':
@@ -53,9 +53,7 @@ function stateText(item: InstallItem): string {
     case 'failed':
       return 'Failed';
     case 'ready':
-      if (item.source === 'custom') return 'Using selected file';
-      if (item.source === 'path') return 'Found on this computer';
-      return item.builds.length > 1 && item.build ? `Installed (${BUILD_LABEL[item.build]})` : 'Installed';
+      return 'Installed';
     case 'missing':
       return 'Not installed';
   }
@@ -75,10 +73,11 @@ export function TranscriptionSection() {
     <SectionsPage
       id="transcription"
       title="Transcription"
+      keepRail={!inCompanion}
       lede="Voice messages, audio and video are turned into text on this computer (whisper.cpp), so they show up in search, rules and summaries. Their sound never leaves your machine."
       sections={[
         { id: 'overview', label: 'Overview', meta: () => `${status()?.ready ? 'Ready' : 'Not set up'} · ${AUTO_KINDS.some((k) => transcriptionSettings().auto[k]) ? 'automatic' : 'on request'}`, body: OverviewBody },
-        { id: 'programs', label: 'Programs', meta: () => readyCount(status()?.tools), body: ProgramsBody },
+        { id: 'programs', label: 'Programs', meta: () => readyCount(status()?.tools), actions: () => <CheckProgramsButton />, body: ProgramsBody },
         { id: 'models', label: 'Models', meta: () => `Using ${modelLabel()}`, body: ModelsBody },
       ]}
     />
@@ -125,6 +124,20 @@ function accelerationNote(acceleration: Acceleration | null): string {
 const installHint = (command: string | null): string =>
   command ? `In a terminal, run ${command}.` : 'Install it with your package manager so it is on PATH.';
 
+function CheckProgramsButton() {
+  return (
+    <button
+      type="button"
+      class={checkingPrograms() ? 'cp-button' : `cp-button ${look.row}`}
+      data-press
+      disabled={checkingPrograms()}
+      onClick={() => void recheckTranscription()}
+    >
+      {checkingPrograms() ? 'Checking…' : 'Check again'}
+    </button>
+  );
+}
+
 function ProgramsBody() {
   const status = transcriptionStatus;
   const pathChange = createAction();
@@ -134,10 +147,10 @@ function ProgramsBody() {
         <Index each={status()?.tools ?? []}>
           {(tool) => {
             const canChoose = () => tool().id === 'ffmpeg' && !inCompanion;
-            const path = () => canChoose() ? status()?.ffmpegPath : null;
+            const configuredPath = () => canChoose() ? status()?.ffmpegPath : null;
             const needsInstall = () => tool().state === 'missing' || tool().state === 'failed';
             return (
-              <Row label={tool().label} hint={stateText(tool())} control={
+              <Row label={tool().label} hint={tool().state === 'ready' ? 'Found' : stateText(tool())} control={
                 <div class={styles.programActions}>
                   <Show when={needsInstall() && status()?.canInstallTools}>
                     <For each={tool().builds}>
@@ -162,9 +175,9 @@ function ProgramsBody() {
                   </Show>
                   <Show when={canChoose()}>
                     <SettingsButton disabled={pathChange.busy()} onClick={() => void pathChange.run(chooseFfmpeg)}>
-                      {path() ? 'Change file…' : 'Choose file…'}
+                      {configuredPath() ? 'Change file…' : 'Choose file…'}
                     </SettingsButton>
-                    <Show when={path()}>
+                    <Show when={configuredPath()}>
                       <SettingsButton disabled={pathChange.busy()} onClick={() => void pathChange.run(clearFfmpegPath)}>
                         Detect automatically
                       </SettingsButton>
@@ -172,7 +185,7 @@ function ProgramsBody() {
                   </Show>
                 </div>
               }>
-                <Show when={path()}>
+                <Show when={tool().path}>
                   {(file) => <span class={`${styles.programPath} ${look.text}`} data-size="xs" data-tone="muted">{file()}</span>}
                 </Show>
                 <Show when={tool().id === 'whisper-cli'}>
@@ -181,15 +194,14 @@ function ProgramsBody() {
                 <Show when={needsInstall() && !status()?.canInstallTools}>
                   <span class={look.text} data-size="xs" data-tone="muted">{installHint(status()?.installCommand ?? null)}</span>
                 </Show>
-                <ErrorNote error={(canChoose() ? pathChange.error() : null) ?? tool().error} />
+                <Show when={(canChoose() ? pathChange.error() : null) ?? tool().error}>
+                  {(message) => <Note kind="error"><span class={styles.programPath}>{message()}</span></Note>}
+                </Show>
               </Row>
             );
           }}
         </Index>
       </Card>
-      <div class={styles.programActions}>
-        <SettingsButton onClick={() => recheckTranscription()}>Check again</SettingsButton>
-      </div>
       <ErrorNote error={error()} />
     </>
   );

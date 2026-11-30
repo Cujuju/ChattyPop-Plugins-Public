@@ -108,7 +108,7 @@ export class Toolchain {
   }
 
   status(model: string | null): TranscriptionStatus {
-    const item = (base: Pick<InstallItem, 'id' | 'label' | 'description' | 'bytes' | 'builds' | 'build' | 'source' | 'score'>, installed: boolean, pathError: string | null = null): InstallItem => {
+    const item = (base: Omit<InstallItem, 'state' | 'progress' | 'error'>, installed: boolean, pathError: string | null = null): InstallItem => {
       const job = this.jobs.get(base.id);
       const error = this.errors.get(base.id) ?? pathError;
       const state: InstallState = job ? job.state : installed ? 'ready' : error ? 'failed' : 'missing';
@@ -119,11 +119,13 @@ export class Toolchain {
     const tools = TOOLS.map((t) => {
       const found = this.locate(t, ffmpegPath);
       const builds = this.builds(t).map((b) => ({ build: b.build, bytes: b.download.bytes }));
-      const base = { id: t.id, label: t.label, description: t.description, bytes: builds[0]?.bytes ?? 0, builds, build: found?.build ?? null, source: found?.source ?? null, score: null };
-      const pathError = t.id === 'ffmpeg' && ffmpegPath && found?.source !== 'custom' ? 'The selected FFmpeg executable is unavailable.' : null;
+      const base = { id: t.id, label: t.label, description: t.description, bytes: builds[0]?.bytes ?? 0, builds, build: found?.build ?? null, source: found?.source ?? null, path: found?.path ?? null, score: null };
+      const pathError = t.id === 'ffmpeg' && ffmpegPath && found?.source !== 'custom'
+        ? `The selected FFmpeg executable is unavailable (${ffmpegPath}).`
+        : null;
       return item(base, found !== null, pathError);
     });
-    const models = MODELS.map((m) => item({ id: m.id, label: m.label, description: m.description, bytes: m.bytes, builds: [], build: null, source: null, score: m.score }, this.modelPath(m.id) !== null));
+    const models = MODELS.map((m) => item({ id: m.id, label: m.label, description: m.description, bytes: m.bytes, builds: [], build: null, source: null, path: null, score: m.score }, this.modelPath(m.id) !== null));
     return {
       canInstallTools: IS_WINDOWS,
       installCommand: process.platform === 'darwin' ? MAC_INSTALL_COMMAND : null,
