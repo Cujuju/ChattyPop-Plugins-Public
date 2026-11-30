@@ -6,6 +6,8 @@ import { plugin } from '../shared';
 export const ATTACHMENT_JOBS_TABLE = pluginTable(plugin, 'jobs');
 /** One job per audio or video part of a message (archive.parts). */
 export const JOBS_TABLE = pluginTable(plugin, 'part_jobs');
+/** Executable paths are set through main's local file dialog. */
+export const TOOL_PATHS_TABLE = pluginTable(plugin, 'tool_paths');
 
 /** Append-only transcription migrations. JOBS_TABLE keys message/part; kind identifies audio/video; url covers nonattachments. AUTOINCREMENT seq prevents derived-text key reuse. Missing legacy tables start empty. */
 export const TRANSCRIPTION_MIGRATIONS: readonly string[] = [
@@ -19,4 +21,5 @@ export const TRANSCRIPTION_MIGRATIONS: readonly string[] = [
    INSERT INTO ${JOBS_TABLE} (seq, message_id, part_key, kind, attachment_id, state, priority, requested_at, text, segments, language, model, error, done_at)
      SELECT seq, message_id, 'attachment:' || attachment_id, 'audio', attachment_id, state, priority, requested_at, text, segments, language, model, error, done_at
      FROM ${ATTACHMENT_JOBS_TABLE};`,
+  `CREATE TABLE ${TOOL_PATHS_TABLE} (tool_id TEXT PRIMARY KEY, path TEXT NOT NULL);`,
 ];

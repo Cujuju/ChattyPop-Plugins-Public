@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import type { PluginDb, PluginFetch } from '@plugin-sdk/core';
 import type { TranscriptionCoreCalls } from '../shared';
 import { AUTO_KINDS, type TranscriptionSettings, type TranscriptionStatus } from '../shared/types';
+import { validateFfmpeg } from './ffmpeg';
+import { TOOL_PATHS_TABLE } from './schema';
 import type { TranscriptionArchive } from './sources';
 import { Toolchain } from './toolchain';
 import { Transcriber, type DownloadReports, type FetchBookkeeping, type TranscriberEvents, type TranscriptionSession } from './transcriber';
@@ -69,17 +71,22 @@ export function setupTranscription(o: {
     }
   }
   let disposed = false;
+  const savedFfmpeg = o.db.prepare(`SELECT path FROM ${TOOL_PATHS_TABLE} WHERE tool_id = 'ffmpeg'`).get() as { path: string } | undefined;
+  let ffmpegPath = savedFfmpeg?.path ?? null;
   const toolchain = new Toolchain(
     o.toolsDir,
-    () => {
-      if (disposed) return;
-      o.statusChanged(toolchain.status(settings().model));
-      transcriber.kick(); // a finished install may unblock queued jobs
-    },
+    announceStatus,
     o.fetch,
     o.session.installs,
+    () => ffmpegPath,
   );
   const transcriber = new Transcriber(o.db, o.archive, toolchain, settings, o.attachmentsDir, workDir, o.events, undefined, o.session, o.lifetime, o.reports);
+  function announceStatus(): void {
+    if (disposed) return;
+    o.statusChanged(toolchain.status(settings().model));
+    // Drain the queue after the settings call has completed.
+    setImmediate(() => transcriber.kick());
+  }
   stampAutoSince();
   transcriber.kick(); // jobs a quit interrupted
   return {
@@ -92,6 +99,17 @@ export function setupTranscription(o: {
       },
       cancel: (id) => toolchain.cancel(id),
       deleteModel: (id) => toolchain.deleteModel(id),
+      setFfmpegPath: async (path) => {
+        if (path !== null) {
+          await validateFfmpeg(path, o.lifetime);
+          o.lifetime.throwIfAborted();
+          o.db.prepare(`INSERT OR REPLACE INTO ${TOOL_PATHS_TABLE} (tool_id, path) VALUES ('ffmpeg', ?)`).run(path);
+        } else {
+          o.db.prepare(`DELETE FROM ${TOOL_PATHS_TABLE} WHERE tool_id = 'ffmpeg'`).run();
+        }
+        ffmpegPath = path;
+        announceStatus();
+      },
       // Checked: a renderer's arguments reach core as sent.
       request: (messageId, part) => {
         if (typeof messageId !== 'string' || (part !== null && typeof part !== 'string')) throw new Error('Not a message part to transcribe.');
@@ -105,8 +123,7 @@ export function setupTranscription(o: {
     due: (messageId) => transcriber.due(messageId),
     settingChanged: () => {
       if (stampAutoSince()) return; // the stamp's own save runs the rest
-      o.statusChanged(toolchain.status(settings().model));
-      transcriber.kick();
+      announceStatus();
     },
     dispose: () => {
       disposed = true;

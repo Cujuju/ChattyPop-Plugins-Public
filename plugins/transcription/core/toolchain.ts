@@ -7,6 +7,7 @@ import { errorMessage } from '@plugin-sdk/shared';
 import { exeName, findExecutable, IS_WINDOWS, type PluginFetch } from '@plugin-sdk/core';
 import { MODELS, TOOLS, modelEntry, type Download, type ModelEntry, type ToolEntry, type ToolId } from './catalog';
 import { downloadVerified, extractZip } from './download';
+import { findSystemFfmpeg, isFfmpegExecutable } from './ffmpeg';
 
 /** Coalesces download progress into status events. */
 const PROGRESS_EVENT_MS = 250;
@@ -61,13 +62,15 @@ export class Toolchain {
     private readonly fetchImpl: PluginFetch,
     /** Installs still running or cleaning up, by id, across activations: one starts only after the last one ended. */
     private readonly installs: Map<string, Promise<void>> = new Map(),
+    private readonly ffmpegPath: () => string | null = () => null,
   ) {}
 
-  /** ChattyPop's own copy first, then PATH. */
-  private locate(t: ToolEntry): { path: string; source: 'app' | 'path'; build: ToolBuild | null } | null {
+  /** An explicitly chosen FFmpeg takes precedence over the app's copy and system installs. */
+  private locate(t: ToolEntry, customPath: string | null): { path: string; source: NonNullable<InstallItem['source']>; build: ToolBuild | null } | null {
+    if (t.id === 'ffmpeg' && customPath && isFfmpegExecutable(customPath)) return { path: customPath, source: 'custom', build: null };
     const own = findFile(join(this.dir, t.id), exeName(t.exe));
     if (own) return { path: own, source: 'app', build: this.installedBuild(t) };
-    const onPath = findExecutable(t.exe);
+    const onPath = t.id === 'ffmpeg' ? findSystemFfmpeg() : findExecutable(t.exe);
     return onPath ? { path: onPath, source: 'path', build: null } : null;
   }
 
@@ -85,7 +88,8 @@ export class Toolchain {
 
   /** Both programs, or null when one is missing. */
   tools(): ToolPaths | null {
-    const found = TOOLS.map((t) => [t.id, this.locate(t)?.path] as const);
+    const customPath = this.ffmpegPath();
+    const found = TOOLS.map((t) => [t.id, this.locate(t, customPath)?.path] as const);
     return found.every(([, p]) => p) ? (Object.fromEntries(found) as ToolPaths) : null;
   }
 
@@ -97,24 +101,27 @@ export class Toolchain {
 
   /** Programs and model paths when everything `model` needs is installed. */
   ready(model: string | null): { tools: ToolPaths; model: string } | null {
-    const tools = this.tools();
     const path = this.modelPath(model);
-    return tools && path ? { tools, model: path } : null;
+    if (!path) return null;
+    const tools = this.tools();
+    return tools ? { tools, model: path } : null;
   }
 
   status(model: string | null): TranscriptionStatus {
-    const item = (base: Pick<InstallItem, 'id' | 'label' | 'description' | 'bytes' | 'builds' | 'build' | 'source' | 'score'>, installed: boolean): InstallItem => {
+    const item = (base: Pick<InstallItem, 'id' | 'label' | 'description' | 'bytes' | 'builds' | 'build' | 'source' | 'score'>, installed: boolean, pathError: string | null = null): InstallItem => {
       const job = this.jobs.get(base.id);
-      const error = this.errors.get(base.id) ?? null;
+      const error = this.errors.get(base.id) ?? pathError;
       const state: InstallState = job ? job.state : installed ? 'ready' : error ? 'failed' : 'missing';
       // A failed switch of build leaves the old build installed; its error still shows.
       return { ...base, state, progress: job ? job.progress : null, error: job ? null : error };
     };
+    const ffmpegPath = this.ffmpegPath();
     const tools = TOOLS.map((t) => {
-      const found = this.locate(t);
+      const found = this.locate(t, ffmpegPath);
       const builds = this.builds(t).map((b) => ({ build: b.build, bytes: b.download.bytes }));
       const base = { id: t.id, label: t.label, description: t.description, bytes: builds[0]?.bytes ?? 0, builds, build: found?.build ?? null, source: found?.source ?? null, score: null };
-      return item(base, found !== null);
+      const pathError = t.id === 'ffmpeg' && ffmpegPath && found?.source !== 'custom' ? 'The selected FFmpeg executable is unavailable.' : null;
+      return item(base, found !== null, pathError);
     });
     const models = MODELS.map((m) => item({ id: m.id, label: m.label, description: m.description, bytes: m.bytes, builds: [], build: null, source: null, score: m.score }, this.modelPath(m.id) !== null));
     return {
@@ -122,9 +129,10 @@ export class Toolchain {
       installCommand: process.platform === 'darwin' ? MAC_INSTALL_COMMAND : null,
       gpu: this.acceleration !== null,
       acceleration: this.acceleration,
+      ffmpegPath,
       tools,
       models,
-      ready: this.ready(model) !== null,
+      ready: tools.every((t) => t.source !== null) && this.modelPath(model) !== null,
     };
   }
 

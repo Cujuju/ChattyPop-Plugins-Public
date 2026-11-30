@@ -30,10 +30,17 @@ export interface TranscriptionCoreCalls {
   install(id: string, build: ToolBuild | null): void;
   cancel(id: string): void;
   deleteModel(id: string): Promise<void>;
+  /** Saves the executable picked in the native dialog. Null restores automatic discovery. */
+  setFfmpegPath(path: string | null): Promise<void>;
   /** Prioritizes requested audio/video parts. Null selects all unfinished parts. Throws when transcription is unavailable or the part is absent. */
   request(messageId: string, part: string | null): void;
   /** Main's answer to FETCH_AUDIO `requestId`: the audio is at the requested path, or `error`. */
   audioFetched(requestId: number, error: string | null): void;
+}
+
+interface TranscriptionMainCalls {
+  chooseFfmpeg(): Promise<void>;
+  clearFfmpegPath(): Promise<void>;
 }
 
 export interface TranscriptionEvents {
@@ -44,15 +51,17 @@ export interface TranscriptionEvents {
 export const plugin = definePlugin({
   manifest,
   // The phone's message menu shows whether transcription is set up, as it did before this was a plugin.
-  channels: defineChannels<{ core: TranscriptionCoreCalls; events: TranscriptionEvents }>()({
+  channels: defineChannels<{ core: TranscriptionCoreCalls; main: TranscriptionMainCalls; events: TranscriptionEvents }>()({
     core: {
       status: { audiences: ['renderer', 'phone'], writes: false, decode: decodeNoArgs },
       install: { audiences: ['renderer', 'phone'], writes: true, decode: decodeInstall },
       cancel: { audiences: ['renderer', 'phone'], writes: true, decode: decodeItem },
       deleteModel: { audiences: ['renderer', 'phone'], writes: true, decode: decodeItem },
+      setFfmpegPath: { audiences: ['main'], writes: true },
       request: { audiences: ['renderer', 'phone'], syncReads: { reason: 'One requested message and its indexed transcript parts within the shared Core budget.' }, writes: true, decode: decodeRequest },
       audioFetched: { audiences: ['main'], completion: { max: AUDIO_FETCHES_MAX } },
     },
+    main: { chooseFfmpeg: ['renderer'], clearFfmpegPath: ['renderer'] },
     events: { [STATUS_EVENT]: ['renderer', 'phone'], [FETCH_AUDIO]: ['main'] },
   }),
   settings: [

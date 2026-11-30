@@ -2,6 +2,8 @@ import { For, Show, type JSX } from 'solid-js';
 import { AUTO_KINDS, type Acceleration, type AutoKind, type InstallItem, type ModelScore, type ToolBuild } from '../shared/types';
 import {
   cancelTranscriptionItem,
+  chooseFfmpeg,
+  clearFfmpegPath,
   deleteTranscriptionModel,
   installTranscriptionItem,
   recheckTranscription,
@@ -15,6 +17,7 @@ import {
   createAction,
   ErrorNote,
   formatBytes,
+  inCompanion,
   look,
   Note,
   percentText,
@@ -50,6 +53,7 @@ function stateText(item: InstallItem): string {
     case 'failed':
       return 'Failed';
     case 'ready':
+      if (item.source === 'custom') return 'Using selected executable';
       if (item.source === 'path') return 'Found on this computer';
       return item.builds.length > 1 && item.build ? `Installed (${BUILD_LABEL[item.build]})` : 'Installed';
     case 'missing':
@@ -158,10 +162,30 @@ function ProgramsBody() {
             </Item>
           )}
         </For>
+        <Show when={!inCompanion && status()}>
+          <FfmpegPathRow />
+        </Show>
       </Card>
       <ErrorNote error={error()} />
 
     </>
+  );
+}
+
+function FfmpegPathRow() {
+  const path = () => transcriptionStatus()?.ffmpegPath;
+  const action = createAction();
+  return (
+    <Row label="FFmpeg executable" hint={path() || 'Automatically detected unless you choose a file.'} control={
+      <>
+        <SettingsButton disabled={action.busy()} onClick={() => void action.run(chooseFfmpeg)}>Choose file…</SettingsButton>
+        <Show when={path()}>
+          <SettingsButton disabled={action.busy()} onClick={() => void action.run(clearFfmpegPath)}>Use automatic detection</SettingsButton>
+        </Show>
+      </>
+    }>
+      <ErrorNote error={action.error()} />
+    </Row>
   );
 }
 
