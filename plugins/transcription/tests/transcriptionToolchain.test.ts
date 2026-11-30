@@ -1,10 +1,14 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { testPlugin } from '@plugin-sdk/core/testing';
+import { testMainPlugin } from '@plugin-sdk/main/testing';
 import { IS_WINDOWS, exeName, findExecutable } from '@core/ai/resolveCli';
 import type { PluginFetch } from '@core/plugins/net';
+import transcriptionCore from '../core';
+import transcriptionMain from '../main';
 import { MODELS } from '../core/catalog';
 import { downloadVerified } from '../core/download';
 import { accelerationOf, MAC_INSTALL_COMMAND, Toolchain } from '../core/toolchain';
@@ -81,7 +85,7 @@ describe('toolchain', () => {
     const model = MODELS[0]!.id;
     expect(t.status(model).ready).toBe(false);
     fakeTool(dir, 'whisper-cli', 'Release');
-    writeFileSync(join(pathDir, exeName('ffmpeg')), '');
+    writeFileSync(join(pathDir, exeName('ffmpeg')), '', { mode: 0o755 });
     fakeModel(dir, model);
     const s = t.status(model);
     expect(s.ready).toBe(true);
@@ -93,6 +97,61 @@ describe('toolchain', () => {
     expect(s.models.map((m) => m.score)).toEqual(MODELS.map((m) => m.score));
     expect(s.tools.map((x) => x.score)).toEqual([null, null]);
     expect(t.status(MODELS[1]!.id).ready).toBe(false);
+  });
+
+  it('skips a directory named ffmpeg and accepts a quoted PATH entry', () => {
+    const name = exeName('ffmpeg');
+    mkdirSync(join(pathDir, name));
+    const bin = join(dir, 'external tools');
+    mkdirSync(bin);
+    const ffmpeg = join(bin, name);
+    writeFileSync(ffmpeg, '', { mode: 0o755 });
+    vi.stubEnv('PATH', [pathDir, `"${bin}"`].join(delimiter));
+    fakeTool(dir, 'whisper-cli');
+    expect(new Toolchain(dir, () => undefined, offline).tools()?.ffmpeg).toBe(ffmpeg);
+  });
+
+  it('finds a package-manager install outside the inherited PATH', () => {
+    const root = tempDir();
+    vi.stubEnv(IS_WINDOWS ? 'LOCALAPPDATA' : 'HOMEBREW_PREFIX', root);
+    const bin = IS_WINDOWS ? join(root, 'Microsoft', 'WinGet', 'Links') : join(root, 'bin');
+    mkdirSync(bin, { recursive: true });
+    const ffmpeg = join(bin, exeName('ffmpeg'));
+    writeFileSync(ffmpeg, '', { mode: 0o755 });
+    fakeTool(dir, 'whisper-cli');
+    expect(new Toolchain(dir, () => undefined, offline).tools()?.ffmpeg).toBe(ffmpeg);
+  });
+
+  it.runIf(IS_WINDOWS)('resolves a custom Scoop root from its configuration', () => {
+    const configHome = tempDir();
+    const config = join(configHome, 'scoop');
+    const root = tempDir();
+    const bin = join(root, 'shims');
+    mkdirSync(config);
+    mkdirSync(bin);
+    vi.stubEnv('XDG_CONFIG_HOME', configHome);
+    vi.stubEnv('LOCALAPPDATA', dir);
+    vi.stubEnv('ProgramFiles', dir);
+    vi.stubEnv('ProgramFiles(x86)', dir);
+    vi.stubEnv('SCOOP', '');
+    writeFileSync(join(config, 'config.json'), JSON.stringify({ root_path: root }));
+    const ffmpeg = join(bin, exeName('ffmpeg'));
+    writeFileSync(ffmpeg, '');
+    fakeTool(dir, 'whisper-cli');
+    expect(new Toolchain(dir, () => undefined, offline).tools()?.ffmpeg).toBe(ffmpeg);
+  });
+
+  it('uses a selected FFmpeg first and reports when it falls back to the app copy', () => {
+    const ffmpeg = join(pathDir, exeName('ffmpeg'));
+    writeFileSync(ffmpeg, '', { mode: 0o755 });
+    fakeTool(dir, 'ffmpeg');
+    fakeTool(dir, 'whisper-cli');
+    const t = new Toolchain(dir, () => undefined, offline, undefined, () => ffmpeg);
+    expect(t.tools()?.ffmpeg).toBe(ffmpeg);
+    expect(t.status(null).tools[0]).toMatchObject({ source: 'custom', state: 'ready' });
+    rmSync(ffmpeg);
+    expect(t.tools()?.ffmpeg).toBe(join(dir, 'ffmpeg', exeName('ffmpeg')));
+    expect(t.status(null).tools[0]).toMatchObject({ source: 'app', state: 'ready', error: 'The selected FFmpeg executable is unavailable.' });
   });
 
   it('names the GPU support each system has, and how to install the programs where it can’t', () => {
@@ -161,6 +220,31 @@ describe('whisper', () => {
 
 /** ffmpeg on PATH, to check what the pinned build is asked to do on real files; skipped without one. */
 const FFMPEG = findExecutable('ffmpeg');
+
+it.runIf(FFMPEG)('validates the file chosen in Settings, persists it, and restores automatic discovery', async () => {
+  const core = testPlugin(transcriptionCore);
+  onTestFinished(() => core.dispose());
+  let paths = [FFMPEG!];
+  const main = await testMainPlugin(transcriptionMain, core, { dialogs: { pickFiles: async () => paths } });
+  onTestFinished(() => main.stop());
+
+  await main.client().chooseFfmpeg();
+  expect(await core.client('renderer').status()).toMatchObject({ ffmpegPath: FFMPEG, tools: [{ source: 'custom' }, expect.anything()] });
+  await core.off();
+  await core.on();
+  expect((await core.client('renderer').status()).ffmpegPath).toBe(FFMPEG);
+
+  paths = [];
+  await main.client().chooseFfmpeg();
+  expect((await core.client('renderer').status()).ffmpegPath).toBe(FFMPEG);
+  paths = [join(tempDir(), exeName('ffmpeg'))];
+  writeFileSync(paths[0]!, '', { mode: 0o755 });
+  await expect(main.client().chooseFfmpeg()).rejects.toThrow(/could not run|not FFmpeg/);
+  expect((await core.client('renderer').status()).ffmpegPath).toBe(FFMPEG);
+
+  await main.client().clearFfmpegPath();
+  expect((await core.client('renderer').status()).ffmpegPath).toBeNull();
+});
 
 describe.runIf(FFMPEG)('ffmpeg on videos', () => {
   /** A one-second MP4 made by ffmpeg's own sources: a test picture, with a tone when `sound`. */

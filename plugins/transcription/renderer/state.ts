@@ -1,10 +1,11 @@
 // Settings → Transcription and transcripts in the Archive: the toolchain status core pushes, and the owner's requests.
 import { STATUS_EVENT, plugin } from '../shared';
 import type { AutoKind, ToolBuild, TranscriptionStatus } from '../shared/types';
-import { coreClient, onEvent, pluginPreference, pluginResource } from '@plugin-sdk/renderer';
+import { coreClient, mainClient, onEvent, pluginPreference, pluginResource } from '@plugin-sdk/renderer';
 
 /** Installing and requesting: Settings → Transcription's and the attachment menu's calls, served to desktop and phone windows. */
 const core = coreClient(plugin);
+const main = mainClient(plugin);
 
 export const [transcriptionSettings, setTranscriptionSettings, { patch: patchTranscriptionSettings }] = pluginPreference(plugin, 'settings');
 
@@ -21,6 +22,8 @@ export const transcriptionReady = (): boolean => transcriptionStatus()?.ready ??
 export const installTranscriptionItem = (id: string, build: ToolBuild | null = null): Promise<void> => core.install(id, build);
 export const cancelTranscriptionItem = (id: string): Promise<void> => core.cancel(id);
 export const deleteTranscriptionModel = (id: string): Promise<void> => core.deleteModel(id);
+export const chooseFfmpeg = (): Promise<void> => main.chooseFfmpeg();
+export const clearFfmpegPath = (): Promise<void> => main.clearFfmpegPath();
 /** Every audio and video part of the message not transcribed or in progress. */
 export const requestTranscripts = (messageId: string): Promise<void> => core.request(messageId, null);
 

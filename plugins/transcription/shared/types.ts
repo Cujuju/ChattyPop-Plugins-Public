@@ -62,14 +62,14 @@ export interface InstallItem {
   bytes: number;
   /** Tools ChattyPop can install: the builds on offer, recommended first. Empty for models and off Windows. */
   builds: { build: ToolBuild; bytes: number }[];
-  /** Which build ChattyPop installed; null for models, programs found on PATH, and when missing. */
+  /** Which build ChattyPop installed; null for models, external programs, and when missing. */
   build: ToolBuild | null;
   state: InstallState;
   /** 0–1 while downloading. */
   progress: number | null;
   error: string | null;
-  /** Tools only: installed by ChattyPop ('app') or found on PATH ('path'); null when missing. */
-  source: 'app' | 'path' | null;
+  /** Tools only: installed by ChattyPop, found on the system, or explicitly selected. */
+  source: 'app' | 'path' | 'custom' | null;
   /** Models only; null for tools. */
   score: ModelScore | null;
 }
@@ -78,7 +78,7 @@ export interface InstallItem {
 export type Acceleration = 'cuda' | 'metal';
 
 export interface TranscriptionStatus {
-  /** ChattyPop installs the programs itself only on Windows; elsewhere they come from PATH. */
+  /** ChattyPop installs the programs itself only on Windows. */
   canInstallTools: boolean;
   /** Where it can't: the command that installs both programs (Homebrew's, on macOS); null when there is none to name. */
   installCommand: string | null;
@@ -86,6 +86,8 @@ export interface TranscriptionStatus {
   gpu: boolean;
   /** Which GPU support that is; null without one. */
   acceleration: Acceleration | null;
+  /** Selected FFmpeg executable, or null for automatic discovery. */
+  ffmpegPath: string | null;
   tools: InstallItem[];
   models: InstallItem[];
   /** Both programs and the chosen model are in place. */
