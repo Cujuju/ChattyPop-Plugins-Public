@@ -1,4 +1,4 @@
-import { For, Show, type JSX } from 'solid-js';
+import { For, Index, Show, type JSX } from 'solid-js';
 import { AUTO_KINDS, type Acceleration, type AutoKind, type InstallItem, type ModelScore, type ToolBuild } from '../shared/types';
 import {
   cancelTranscriptionItem,
@@ -53,7 +53,7 @@ function stateText(item: InstallItem): string {
     case 'failed':
       return 'Failed';
     case 'ready':
-      if (item.source === 'custom') return 'Using selected executable';
+      if (item.source === 'custom') return 'Using selected file';
       if (item.source === 'path') return 'Found on this computer';
       return item.builds.length > 1 && item.build ? `Installed (${BUILD_LABEL[item.build]})` : 'Installed';
     case 'missing':
@@ -123,69 +123,75 @@ function accelerationNote(acceleration: Acceleration | null): string {
 
 /** How to get a program ChattyPop doesn't install itself. */
 const installHint = (command: string | null): string =>
-  command ? `Install both programs from a terminal: ${command}. Then press Check again.` : 'Install it with your package manager so it is on PATH.';
+  command ? `In a terminal, run ${command}.` : 'Install it with your package manager so it is on PATH.';
 
 function ProgramsBody() {
   const status = transcriptionStatus;
+  const pathChange = createAction();
   return (
     <>
-      <Note>{accelerationNote(status()?.acceleration ?? null)}</Note>
-      <Card title="Programs" meta={<SettingsButton onClick={() => recheckTranscription()}>Check again</SettingsButton>}>
-        <For each={status()?.tools ?? []}>
-          {(t) => (
-            <Item item={t}>
-              <Show when={t.state === 'missing' || t.state === 'failed'}>
-                <Show when={status()?.canInstallTools} fallback={<span class={look.text} data-size="xs" data-tone="muted">{installHint(status()?.installCommand ?? null)}</span>}>
-                  <For each={t.builds}>
-                    {(b) => (
-                      <SettingsButton onClick={() => act(installTranscriptionItem(t.id, b.build))}>
-                        Install{t.builds.length > 1 ? ` ${BUILD_LABEL[b.build]}` : ''} ({formatBytes(b.bytes)})
-                      </SettingsButton>
-                    )}
-                  </For>
-                </Show>
-              </Show>
-              <Show when={t.state === 'ready' && t.source === 'app' && t.builds.length > 1}>
-                <For each={t.builds.filter((b) => b.build !== t.build)}>
-                  {(b) => (
-                    <SettingsButton onClick={() => act(installTranscriptionItem(t.id, b.build))}>
-                      Switch to {BUILD_LABEL[b.build]} ({formatBytes(b.bytes)})
+      <Card>
+        <Index each={status()?.tools ?? []}>
+          {(tool) => {
+            const canChoose = () => tool().id === 'ffmpeg' && !inCompanion;
+            const path = () => canChoose() ? status()?.ffmpegPath : null;
+            const needsInstall = () => tool().state === 'missing' || tool().state === 'failed';
+            return (
+              <Row label={tool().label} hint={stateText(tool())} control={
+                <div class={styles.programActions}>
+                  <Show when={needsInstall() && status()?.canInstallTools}>
+                    <For each={tool().builds}>
+                      {(b) => (
+                        <SettingsButton onClick={() => act(installTranscriptionItem(tool().id, b.build))}>
+                          Install{tool().builds.length > 1 ? ` ${BUILD_LABEL[b.build]}` : ''} ({formatBytes(b.bytes)})
+                        </SettingsButton>
+                      )}
+                    </For>
+                  </Show>
+                  <Show when={tool().state === 'ready' && tool().source === 'app' && tool().builds.length > 1}>
+                    <For each={tool().builds.filter((b) => b.build !== tool().build)}>
+                      {(b) => (
+                        <SettingsButton onClick={() => act(installTranscriptionItem(tool().id, b.build))}>
+                          Switch to {BUILD_LABEL[b.build]} ({formatBytes(b.bytes)})
+                        </SettingsButton>
+                      )}
+                    </For>
+                  </Show>
+                  <Show when={tool().state === 'downloading'}>
+                    <SettingsButton onClick={() => act(cancelTranscriptionItem(tool().id))}>Cancel</SettingsButton>
+                  </Show>
+                  <Show when={canChoose()}>
+                    <SettingsButton disabled={pathChange.busy()} onClick={() => void pathChange.run(chooseFfmpeg)}>
+                      {path() ? 'Change file…' : 'Choose file…'}
                     </SettingsButton>
-                  )}
-                </For>
-              </Show>
-              <Show when={t.state === 'downloading'}>
-                <SettingsButton onClick={() => act(cancelTranscriptionItem(t.id))}>
-                  Cancel
-                </SettingsButton>
-              </Show>
-            </Item>
-          )}
-        </For>
-        <Show when={!inCompanion && status()}>
-          <FfmpegPathRow />
-        </Show>
+                    <Show when={path()}>
+                      <SettingsButton disabled={pathChange.busy()} onClick={() => void pathChange.run(clearFfmpegPath)}>
+                        Detect automatically
+                      </SettingsButton>
+                    </Show>
+                  </Show>
+                </div>
+              }>
+                <Show when={path()}>
+                  {(file) => <span class={`${styles.programPath} ${look.text}`} data-size="xs" data-tone="muted">{file()}</span>}
+                </Show>
+                <Show when={tool().id === 'whisper-cli'}>
+                  <span class={look.text} data-size="xs" data-tone="muted">{accelerationNote(status()?.acceleration ?? null)}</span>
+                </Show>
+                <Show when={needsInstall() && !status()?.canInstallTools}>
+                  <span class={look.text} data-size="xs" data-tone="muted">{installHint(status()?.installCommand ?? null)}</span>
+                </Show>
+                <ErrorNote error={(canChoose() ? pathChange.error() : null) ?? tool().error} />
+              </Row>
+            );
+          }}
+        </Index>
       </Card>
+      <div class={styles.programActions}>
+        <SettingsButton onClick={() => recheckTranscription()}>Check again</SettingsButton>
+      </div>
       <ErrorNote error={error()} />
-
     </>
-  );
-}
-
-function FfmpegPathRow() {
-  const path = () => transcriptionStatus()?.ffmpegPath;
-  const action = createAction();
-  return (
-    <Row label="FFmpeg executable" hint={path() || 'Automatically detected unless you choose a file.'} control={
-      <>
-        <SettingsButton disabled={action.busy()} onClick={() => void action.run(chooseFfmpeg)}>Choose file…</SettingsButton>
-        <Show when={path()}>
-          <SettingsButton disabled={action.busy()} onClick={() => void action.run(clearFfmpegPath)}>Use automatic detection</SettingsButton>
-        </Show>
-      </>
-    }>
-      <ErrorNote error={action.error()} />
-    </Row>
   );
 }
 

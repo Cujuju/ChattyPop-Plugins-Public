@@ -48,7 +48,7 @@ export interface ToolEntry {
 export const TOOLS: readonly ToolEntry[] = [
   {
     id: 'ffmpeg',
-    label: 'ffmpeg',
+    label: 'FFmpeg',
     description: 'Converts voice messages, audio and video into audio whisper reads.',
     exe: 'ffmpeg',
     cpu: {
