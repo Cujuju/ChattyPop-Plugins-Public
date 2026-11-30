@@ -1197,6 +1197,13 @@
       "description": "Turns voice messages, audio and video into text on this computer, for rules, Jev, summaries and search.",
       "releases": [
         {
+          "version": "1.4.9",
+          "tag": "transcription-v1.4.9",
+          "asset": "transcription-1.4.9.tar.gz",
+          "sha256": "1bcd49153135c6564f0780b39e564a115716742c29e12566d813be83212b1f71",
+          "sdk": "4.16.0"
+        },
+        {
           "version": "1.4.8",
           "tag": "transcription-v1.4.8",
           "asset": "transcription-1.4.8.tar.gz",
