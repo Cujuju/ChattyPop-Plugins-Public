@@ -70,6 +70,8 @@ export interface InstallItem {
   error: string | null;
   /** Tools only: installed by ChattyPop, found on the system, or explicitly selected. */
   source: 'app' | 'path' | 'custom' | null;
+  /** The executable used for transcription. Null for missing tools and models. */
+  path: string | null;
   /** Models only; null for tools. */
   score: ModelScore | null;
 }

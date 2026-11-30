@@ -14,6 +14,7 @@ const status = pluginResource(plugin, 'status', () => [], null);
 onEvent(plugin, STATUS_EVENT, (s) => status.mutate(s));
 /** Looks for the programs again (e.g. after installing one outside ChattyPop). */
 export const recheckTranscription = (): Promise<void> => status.refetch();
+export const checkingPrograms = (): boolean => status.loading;
 
 export const transcriptionStatus = (): TranscriptionStatus | null => status();
 /** Programs and the chosen model are installed. */
