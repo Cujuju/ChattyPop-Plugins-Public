@@ -10,6 +10,7 @@ import type { RepeatedLinksStats } from './repeatedLinks';
 import type { RollupStatus } from '@plugin-sdk/shared';
 import type { VoiceStats } from './voice';
 import type { PeopleStats, PersonHistory } from './personHistory';
+import type { MentionStats } from './mentions';
 
 export const manifest = {
   id: 'stats',
@@ -36,6 +37,7 @@ export interface StatsCoreCalls {
   wordStats(q: ActivityQuery): Promise<AnalyticsRead<WordStats>>;
   sentimentStats(q: ActivityQuery): Promise<AnalyticsRead<SentimentStats>>;
   conversationStats(q: ActivityQuery): Promise<AnalyticsRead<ConversationStats>>;
+  mentionStats(q: ActivityQuery): Promise<AnalyticsRead<MentionStats>>;
 }
 
 export const plugin = definePlugin({
@@ -44,7 +46,7 @@ export const plugin = definePlugin({
   channels: defineChannels<{ core: StatsCoreCalls }>()({ core: {
     rollupStatus: { audiences: ['renderer'] }, rebuildRollups: { audiences: ['renderer'], ownerOnly: true },
     activityStats: { audiences: ['renderer'], reads: true }, postersPage: { audiences: ['renderer'], reads: true }, personStreaks: { audiences: ['renderer'], reads: true }, personHistory: { audiences: ['renderer'], reads: true }, peopleStats: { audiences: ['renderer'], reads: true }, voiceStats: { audiences: ['renderer'], reads: true }, repeatedLinks: { audiences: ['renderer'], reads: true },
-    emojiStats: { audiences: ['renderer'], reads: true }, wordStats: { audiences: ['renderer'], reads: true }, sentimentStats: { audiences: ['renderer'], reads: true }, conversationStats: { audiences: ['renderer'], reads: true },
+    emojiStats: { audiences: ['renderer'], reads: true }, wordStats: { audiences: ['renderer'], reads: true }, sentimentStats: { audiences: ['renderer'], reads: true }, conversationStats: { audiences: ['renderer'], reads: true }, mentionStats: { audiences: ['renderer'], reads: true },
   } }),
   // The panel's place, range and open section, and whether its rail's channel column is folded.
   preferences: {

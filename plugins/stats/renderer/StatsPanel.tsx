@@ -14,13 +14,14 @@ import { Emoji } from './Emoji';
 import { Words } from './Words';
 import { Sentiment } from './Sentiment';
 import { Conversations } from './Conversations';
+import { Mentions } from './Mentions';
 import { RollupControls } from './RollupControls';
 import { Building, buildProgress, countLabel } from './section';
 import styles from './Stats.module.css';
 
 const SECTION_VIEWS = {
   overview: Overview, messages: Messages, people: People, channels: Channels, links: Links, timeline: Timeline,
-  emoji: Emoji, words: Words, sentiment: Sentiment, conversations: Conversations,
+  emoji: Emoji, words: Words, sentiment: Sentiment, conversations: Conversations, mentions: Mentions,
 };
 
 /** Analytics: the place rail (as AI chat's and Links'), then range and person above one open section. */

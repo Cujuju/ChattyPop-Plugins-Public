@@ -86,6 +86,25 @@ export async function countProjection(all: any[], read: ArchiveRead, data: any):
       .sort((a, b) => b.shares - a.shares || a.url.localeCompare(b.url)).slice(0, data.top),
       reposts: people.filter((p) => p.count).sort((a, b) => b.count - a.count || a.userId.localeCompare(b.userId)).slice(0, data.top) }];
   }
+  if (data.member === 'mentionStats') {
+    const mentions = all.filter((r) => r.kind === 'mention' && (q.sinceTs === null || r.first_ts >= q.sinceTs)
+      && (q.authorId == null || r.author_id === q.authorId || r.url === q.authorId));
+    const ids = [...new Set(mentions.flatMap((r) => [r.author_id, r.url]))];
+    const people = new Map<string, any>();
+    if (ids.length) for (const p of await read<any>('SELECT id, display_name, avatar FROM archive_users WHERE id IN (SELECT value FROM json_each(?))', [JSON.stringify(ids)])) {
+      people.set(p.id, { userId: p.id, name: identities.get(p.id)?.name ?? p.display_name, avatar: p.avatar });
+    }
+    const who = (id: string) => people.get(id) ?? { userId: id, name: identities.get(id)?.name ?? id, avatar: null };
+    const received = new Map<string, number>(), pairs = new Map<string, any>();
+    for (const r of mentions) {
+      if (q.authorId == null || r.author_id === q.authorId) received.set(r.url, (received.get(r.url) ?? 0) + r.n);
+      const key = JSON.stringify([r.author_id, r.url]);
+      const pair = pairs.get(key) ?? { from: who(r.author_id), to: who(r.url), count: 0 };
+      pair.count += r.n; pairs.set(key, pair);
+    }
+    return [{ mentioned: [...received].map(([id, count]) => ({ ...who(id), count })).sort((a, b) => b.count - a.count || a.userId.localeCompare(b.userId)).slice(0, data.top),
+      pairs: [...pairs.values()].sort((a, b) => b.count - a.count || a.from.userId.localeCompare(b.from.userId) || a.to.userId.localeCompare(b.to.userId)).slice(0, data.top) }];
+  }
   if (data.member !== 'activityStats') {
     const grouped = new Map<string, any>();
     for (const r of history) {

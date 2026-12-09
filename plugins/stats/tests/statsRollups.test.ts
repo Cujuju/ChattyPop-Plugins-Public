@@ -8,6 +8,7 @@ import { wordStats } from '../core/words';
 import { emojiStats } from '../core/emoji';
 import { sentimentStats } from '../core/sentiment';
 import { conversationStats } from '../core/conversations';
+import { mentionStats } from '../core/mentions';
 import { peopleStats } from '../core/personHistory';
 import { repeatedLinks } from '../core/repeatedLinks';
 import type { ActivityQuery } from '../shared/types';
@@ -58,11 +59,12 @@ it('incremental rollups equal rebuilds across reverse arrivals, boundaries, edit
     expect(await c.sentimentStats(q)).toEqual(await sentimentStats(t.read, q));
     expect(await c.conversationStats(q)).toEqual(await conversationStats(t.read, q));
     expect(await c.repeatedLinks(q)).toEqual(await repeatedLinks(t.read, q));
+    expect(await c.mentionStats(q)).toEqual(await mentionStats(t.read, q));
   };
   const ids = t.archive.arrive([
     { channelId: CHANNEL, ts: START + MS_PER_DAY + MS_PER_MIN, authorId: 'b', content: 'good later later 😀 https://example.org/a' },
     { channelId: CHANNEL, ts: START + MS_PER_DAY - MS_PER_MIN, authorId: 'a', content: 'bad earlier earlier <:old:12345> https://example.org/a' },
-    { channelId: CHANNEL, ts: START, authorId: 'a', content: 'steady <@400000000000000004>' },
+    { channelId: CHANNEL, ts: START, authorId: 'a', content: 'steady <@400000000000000004>', extra: { mentions: [{ id: '400000000000000004', username: 'dee' }] } },
     { channelId: CHANNEL, ts: START + MS_PER_MIN, authorId: 'b', content: `<#${HIDDEN}> hidden` },
     { channelId: HIDDEN, ts: START, authorId: 'secret', content: 'secret' },
     { channelId: CHANNEL, ts: START + MS_PER_MIN, authorId: 'a', content: `<#${UNKNOWN}> unknown` },
