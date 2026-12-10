@@ -8,7 +8,9 @@ import type { StatsRollups } from '../core/rollups';
 
 const QUERY = { scope: 'all', channelId: null, sinceTs: null } as const;
 const MEMBERS = ['activityStats', 'peopleStats', 'postersPage', 'personStreaks', 'personHistory', 'voiceStats', 'repeatedLinks',
-  'emojiStats', 'wordStats', 'sentimentStats', 'conversationStats'] as const;
+  'emojiStats', 'wordStats', 'sentimentStats', 'conversationStats', 'mentionStats'] as const;
+/** Analytics' rollups (counts, shares, mentions, text, runs), each forced to report one of two partitions dirty. */
+const ROLLUPS = 5;
 const SETTLE_MS = 20_000; // Include helper startup on the shared test machine.
 
 it('uses one bounded pending contract for every panel read and revokes stale data on privacy changes', async () => {
@@ -28,7 +30,7 @@ it('uses one bounded pending contract for every panel read and revokes stale dat
   const c = t.client('renderer');
   const args = (member: string) => ({ ...QUERY, ...(member === 'postersPage' ? { offset: 0, limit: 200 } : {}) });
   const call = (member: typeof MEMBERS[number], q: any = args(member)) => (c[member] as (q: any) => Promise<AnalyticsRead<unknown>>)(q);
-  for (const member of MEMBERS) expect(await call(member)).toEqual({ data: null, building: true, done: 4, total: 8 });
+  for (const member of MEMBERS) expect(await call(member)).toEqual({ data: null, building: true, done: ROLLUPS, total: 2 * ROLLUPS });
   expect(read).not.toHaveBeenCalled();
   forced = false;
   await expect.poll(async () => (await c.rollupStatus()).building, { timeout: SETTLE_MS }).toBe(false);

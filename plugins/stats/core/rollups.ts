@@ -14,7 +14,7 @@ export const TEXT_ROLLUP_VERSION = 2; // Query indexes accompany the packed dail
 export const COUNT_ROLLUP_VERSION = 2; // Packed identity histories and shared calendar histograms.
 export const COUNT_VIEW = rollupView(plugin, 'counts', COUNT_ROLLUP_VERSION);
 export const COUNT_DATA: CountData = { secondMs: MS_PER_S, dayMs: MS_PER_DAY, editLimits: EDIT_DELAY_BUCKETS.map((b) => b.beforeMs), kinds: ATTACHMENT_KINDS };
-export interface StatsRollups { counts: Rollup; links: Rollup; text: Rollup; runs: Rollup }
+export interface StatsRollups { counts: Rollup; links: Rollup; mentions: Rollup; text: Rollup; runs: Rollup }
 export function defineStatsRollups(ctx: CoreContext): StatsRollups {
   const counts = ctx.rollups.define('counts', {
     version: COUNT_ROLLUP_VERSION, key: ['author_id', 'date', 'kind', 'url'],
@@ -32,6 +32,14 @@ export function defineStatsRollups(ctx: CoreContext): StatsRollups {
     dependsOn: ['messages', 'edits', 'deletes', 'links', 'names'], timeZoneSensitive: true,
     data: { ...COUNT_DATA, outputKind: 'link' }, compute: countWork,
   });
+  // Messages from an author mentioning one person, keyed as link shares (`url` holds the mentioned person's id).
+  const mentions = ctx.rollups.define('mentions', {
+    version: ROLLUP_VERSION, key: ['author_id', 'url'],
+    columns: { author_id: 'TEXT', date: 'TEXT', kind: 'TEXT', url: 'TEXT', n: 'INTEGER', text_n: 'INTEGER', edited_n: 'INTEGER',
+      attachment_n: 'INTEGER', linked_n: 'INTEGER', first_ts: 'INTEGER', last_ts: 'INTEGER', first_id: 'TEXT', name: 'TEXT', payload: 'TEXT' },
+    dependsOn: ['messages', 'edits', 'deletes', 'mentions', 'names'], timeZoneSensitive: true,
+    data: { ...COUNT_DATA, outputKind: 'mention' }, compute: countWork,
+  });
   const text = ctx.rollups.define('text', {
     version: TEXT_ROLLUP_VERSION, key: ['author_id', 'date', 'kind', 'term'],
     columns: { author_id: 'TEXT', date: 'TEXT', kind: 'TEXT', term: 'TEXT', n: 'INTEGER', first_ts: 'INTEGER', last_ts: 'INTEGER', seq: 'INTEGER', position: 'INTEGER', payload: 'TEXT' },
@@ -46,5 +54,5 @@ export function defineStatsRollups(ctx: CoreContext): StatsRollups {
     dependsOn: ['messages', 'edits', 'deletes', 'channels', 'names'],
     data: { gapMs: CONVERSATION_GAP_MS, pageSize: RUN_PAGE_SIZE }, compute: runWork,
   });
-  return { counts, links, text, runs };
+  return { counts, links, mentions, text, runs };
 }

@@ -40,7 +40,7 @@ export type StatsRange = keyof typeof STATS_RANGES;
 /** Sections in the panel's rail, in display order. */
 export const STATS_SECTIONS = {
   overview: 'Overview', messages: 'Messages', people: 'People', channels: 'Channels', links: 'Links', timeline: 'Timeline',
-  emoji: 'Emoji', words: 'Words', sentiment: 'Sentiment', conversations: 'Conversations',
+  emoji: 'Emoji', words: 'Words', sentiment: 'Sentiment', conversations: 'Conversations', mentions: 'Mentions',
 } as const;
 export type StatsSection = keyof typeof STATS_SECTIONS;
 

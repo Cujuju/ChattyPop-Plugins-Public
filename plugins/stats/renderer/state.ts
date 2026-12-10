@@ -58,7 +58,7 @@ const queryOf = (c: Choices): ActivityQuery => {
   return { ...placeScope(c.place), range: c.range, sinceTs: days === null ? null : Date.now() - days * MS_PER_DAY, authorId: c.authorId ?? null };
 };
 
-const refreshOn = { kinds: ['messages', 'edits', 'deletes', 'attachments', 'links', 'names', 'channels'] as const, shown: () => Boolean(choices()) };
+const refreshOn = { kinds: ['messages', 'edits', 'deletes', 'attachments', 'links', 'mentions', 'names', 'channels'] as const, shown: () => Boolean(choices()) };
 
 export const personOptions = analyticsResource(pluginResource(plugin, 'postersPage', () => {
   const c = choices();
@@ -85,7 +85,8 @@ export const sentiment = analyticsResource(pluginResource(plugin, 'sentimentStat
 export const conversations = analyticsResource(pluginResource(plugin, 'conversationStats', () => sectionQuery('conversations'), null, { refreshOn }));
 export const people = analyticsResource(pluginResource(plugin, 'peopleStats', () => sectionQuery('people'), null, { refreshOn }));
 export const repeats = analyticsResource(pluginResource(plugin, 'repeatedLinks', () => sectionQuery('links'), null, { refreshOn }));
-const resources = [stats, emoji, words, sentiment, conversations, people, repeats, personOptions];
+export const mentions = analyticsResource(pluginResource(plugin, 'mentionStats', () => sectionQuery('mentions'), null, { refreshOn }));
+const resources = [stats, emoji, words, sentiment, conversations, people, repeats, mentions, personOptions];
 export const statsBuild = () => resources.map((r) => r.result()).find((r) => r?.building) ?? null;
 export const statsLoading = (): boolean => resources.some((resource) => resource.loading);
 export const refreshStats = async (): Promise<void> => {

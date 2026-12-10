@@ -11,6 +11,7 @@ import { conversationStats } from './conversations';
 import { personStreaks } from './streaks';
 import { repeatedLinks } from './repeatedLinks';
 import { voiceStats } from './voice';
+import { mentionStats } from './mentions';
 import { peopleStats, personHistory } from './personHistory';
 
 export default defineCorePlugin(plugin, (ctx) => {
@@ -31,6 +32,7 @@ export default defineCorePlugin(plugin, (ctx) => {
     wordStats: (q) => publish('wordStats', q, () => wordStats(ctx.storage.read, q, undefined, rollups)),
     sentimentStats: (q) => publish('sentimentStats', q, () => sentimentStats(ctx.storage.read, q, undefined, rollups)),
     conversationStats: (q) => publish('conversationStats', q, () => conversationStats(ctx.storage.read, q, rollups)),
+    mentionStats: (q) => publish('mentionStats', q, () => mentionStats(ctx.storage.read, q, rollups)),
   });
 });
 import { archiveTools } from './aiTools';

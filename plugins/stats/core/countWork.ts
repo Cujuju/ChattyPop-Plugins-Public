@@ -61,6 +61,9 @@ export async function countWork(part: RollupPartition | null, read: ArchiveRead,
   const ids = JSON.stringify(messages.map((m) => m.id));
   const attachments = await read<any>(`SELECT a.message_id, a.content_type FROM archive_all_attachments a WHERE a.message_id IN (SELECT value FROM json_each(?))`, [ids]);
   const shares = await read<any>(`SELECT ml.message_id, l.url FROM archive_all_message_links ml JOIN archive_all_links l ON l.id = ml.link_id WHERE ml.message_id IN (SELECT value FROM json_each(?))`, [ids]);
+  // Only the mentions rollup and live reads use mention rows; other partitions skip the read.
+  const mentions = !part || data.outputKind === 'mention'
+    ? await read<any>(`SELECT mm.message_id, mm.user_id AS url FROM archive_all_mentions mm WHERE mm.message_id IN (SELECT value FROM json_each(?))`, [ids]) : [];
   const byId = new Map(messages.map((m) => [m.id, m]));
   const files = new Map<string, any[]>();
   for (const a of attachments) { const list = files.get(a.message_id) ?? []; list.push(a); files.set(a.message_id, list); }
@@ -91,11 +94,12 @@ export async function countWork(part: RollupPartition | null, read: ArchiveRead,
     }
     if (urls.has(m.id)) row.linked_n++;
   }
-  for (const s of shares) {
+  // A link share or a mention: one row per author, target and day (per partition in rollups).
+  for (const s of [...shares.map((r) => ({ ...r, kind: 'link' })), ...mentions.map((r) => ({ ...r, kind: 'mention' }))]) {
     const m = byId.get(s.message_id)!;
-    const key = JSON.stringify([m.channel_id, m.author_id, part ? '' : m.date, s.url, cuts.filter((cut) => m.ts >= cut).length]);
+    const key = JSON.stringify([s.kind, m.channel_id, m.author_id, part ? '' : m.date, s.url, cuts.filter((cut) => m.ts >= cut).length]);
     let row = groups.get(key);
-    if (!row) { row = { channel_id: m.channel_id, author_id: m.author_id, date: m.date, kind: 'link', url: s.url,
+    if (!row) { row = { channel_id: m.channel_id, author_id: m.author_id, date: m.date, kind: s.kind, url: s.url,
       n: 0, text_n: 0, edited_n: 0, attachment_n: 0, linked_n: 0, first_ts: m.ts, last_ts: m.ts, first_id: m.id, name: m.name,
       hours: {}, edits: [], attachments: [] }; groups.set(key, row); }
     row.n++; row.last_ts = Math.max(row.last_ts, m.ts);
