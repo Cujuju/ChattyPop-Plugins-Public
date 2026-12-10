@@ -15,7 +15,7 @@ import type { MentionStats } from './mentions';
 export const manifest = {
   id: 'stats',
   name: 'Analytics',
-  version: '1.27.4',
+  version: '1.28.0',
   description: 'The Analytics panel: message counts by person, day, hour and channel.',
 };
 
