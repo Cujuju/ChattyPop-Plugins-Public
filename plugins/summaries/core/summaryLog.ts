@@ -13,16 +13,20 @@ import { markedTag, personTag, type TaggedPerson } from './people';
 /** Precedes what a message links to (a fetched post's text, a preview), so the model tells it from what was said. */
 const LINKED_MARK = '↳ links to:';
 
-/** Builds chronological or channel-grouped logs with short message refs, person tags, resolved mentions, multi-day dates, and clipped linked text. */
-export async function readLog(read: ArchiveRead, channelIds: string[], sinceTs: number, untilTs: number, grouping: SummaryGrouping, skipObviousFiller = false): Promise<LogLine[]> {
+/**
+ * Builds chronological or channel-grouped logs with short message refs, person tags, resolved mentions, multi-day dates, and clipped linked text.
+ * `firstId`: the log starts at that message, leaving out those before it at `sinceTs` (log order: time, then numeric id).
+ */
+export async function readLog(read: ArchiveRead, channelIds: string[], sinceTs: number, untilTs: number, grouping: SummaryGrouping, skipObviousFiller = false, firstId?: string): Promise<LogLine[]> {
   if (!channelIds.length) return [];
+  const from = firstId === undefined ? { sql: 'm.ts >= ?', params: [sinceTs] } : { sql: 'm.ts >= ? AND (m.ts, length(m.id), m.id) >= (?, ?, ?)', params: [sinceTs, sinceTs, firstId.length, firstId] };
   const rows = await read<{ id: string; channelId: string; channelName: string; ts: number; content: string; linked: string;
     deletedAt: number | null; author: string; authorId: string; isReply: number | null }>(`SELECT m.id, m.channel_id AS channelId, c.name AS channelName, m.ts, m.text AS content, m.linked,
     ${skipObviousFiller ? `json_extract(msg_json(m.raw_json), '$.type') = ${REPLY_MESSAGE_TYPE}` : 'NULL'} AS isReply,
     m.deleted_at AS deletedAt, m.author_plain_name AS author, m.author_id AS authorId
     FROM archive_all_messages m JOIN archive_all_channels c ON c.id = m.channel_id
-    WHERE m.channel_id IN (${channelIds.map(() => '?').join(',')}) AND m.ts >= ? AND m.ts <= ? AND (m.text != '' OR m.linked != '')
-    ORDER BY m.ts, length(m.id), m.id`, [...channelIds, sinceTs, untilTs]);
+    WHERE m.channel_id IN (${channelIds.map(() => '?').join(',')}) AND ${from.sql} AND m.ts <= ? AND (m.text != '' OR m.linked != '')
+    ORDER BY m.ts, length(m.id), m.id`, [...channelIds, ...from.params, untilTs]);
   if (!rows.length) return [];
   if (grouping === 'channel') {
     const firstAt = new Map<string, number>();

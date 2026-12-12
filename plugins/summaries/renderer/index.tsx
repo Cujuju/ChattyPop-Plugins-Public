@@ -4,6 +4,7 @@ import { defineRendererPlugin } from '@plugin-sdk/renderer';
 import { planPercentText, planUsageOf, providerLabel, StatusBarItem } from '@plugin-sdk/renderer/kit';
 import { plugin } from '../shared';
 import { SummaryPanel } from './SummaryPanel';
+import { CatchUp } from './CatchUp';
 import { ComparisonWindow, ComparisonWindowTitle } from './ComparisonWindow';
 import { COMPARISON_WINDOW } from './compareState';
 import { SummarySection } from './SummarySection';
@@ -28,6 +29,7 @@ function SummaryStatus() {
 }
 
 export default defineRendererPlugin(plugin, {
+  archiveUnread: { catchUp: { label: 'Catch up', Component: CatchUp } },
   panels: {
     summary: {
       view: SummaryPanel,

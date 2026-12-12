@@ -20,7 +20,9 @@ import { PROMPT_VERSION, THEMES_VERSION, mergePrompt, systemPrompt, type PromptO
 import { maxJevQuestions, type RunInput, type RunPlan } from './summaryEstimate';
 import { coveredFrom, insertSummary, summaryUsageSince, toSummary, type NewSummary, type SummaryRow } from './summaryRows';
 import { rateComplexity, summaryShapeFingerprint } from './summaryShape';
-import { chunkLog, prepareLog, writeSummary, type Progress } from './summaryWrite';
+import { chunkLog, prepareLog, writeSummary, type Progress, type Written } from './summaryWrite';
+import type { LogLine } from './summaryJev';
+import type { CatchUpRequest } from '../shared/catchUp';
 
 export const NOTHING_NOTABLE ='Nothing notable in this range.';
 /** No provider chosen for summaries. */
@@ -124,9 +126,10 @@ export class Summarizer {
 
   /**
    * What every one of `providerIds` reads for `req`: the channels, the log and Jev's steps. Throws when they would read
-   * different channels, so a comparison always sends each model the same log.
+   * different channels, so a comparison always sends each model the same log. `catchUp`: the log starts at that message
+   * and is written in Catch up's sections, without themes or the separate "For you" list.
    */
-  async input(req: SummaryRequest, settings: AiSettings, prefs: SummarySettings, providerIds: readonly ProviderId[]): Promise<RunInput> {
+  async input(req: SummaryRequest, settings: AiSettings, prefs: SummarySettings, providerIds: readonly ProviderId[], catchUp?: { firstId: string }): Promise<RunInput> {
     const untilTs = req.untilTs ?? Date.now();
     // Local-AI-only channels: only a local provider may see them; with any other they're left out.
     const requested = req.channelIds ?? (await this.read<{ id: string }>(qChannelSql(req.scope), qChannelParams(req.scope))).map((r) => r.id);
@@ -138,7 +141,7 @@ export class Summarizer {
     }
     const includesLocalOnly = this.providers.permitted(channelIds, 'hosted').length < channelIds.length;
 
-    const lines = await readLog(this.read, channelIds, req.sinceTs, untilTs, prefs.grouping, prefs.skipObviousFiller);
+    const lines = await readLog(this.read, channelIds, req.sinceTs, untilTs, prefs.grouping, prefs.skipObviousFiller, catchUp?.firstId);
     if (!lines.length) throw new EmptyRangeError();
     // Applies rule-based filler filtering before Jev. If all messages are filler, restores the full input.
     const afterRules = prefs.skipObviousFiller && lines.some((l) => !l.filler) ? lines.filter((l) => !l.filler) : lines;
@@ -153,19 +156,20 @@ export class Summarizer {
       check: jevFor('citationCheck'),
       quiet: jevFor('skipQuietStretches'),
       chunk: jevFor('conversationChunks'),
-      theme: jevFor('keyThemes'),
+      theme: catchUp ? null : jevFor('keyThemes'),
     };
-    return { untilTs, channelIds, lines, afterRules, jev, includesLocalOnly, opts: this.promptOptions(prefs, jev.theme !== null) };
+    const opts: PromptOptions = catchUp ? { ...this.promptOptions({ ...prefs, actionItems: false }, false), catchUp: true } : this.promptOptions(prefs, jev.theme !== null);
+    return { untilTs, channelIds, lines, afterRules, jev, includesLocalOnly, opts };
   }
 
   /** Everything a run is decided by before any model is called: provider, log, Jev steps, prompt options and cache key. */
-  private async plan(req: SummaryRequest, settings: AiSettings, prefs: SummarySettings): Promise<RunPlan> {
+  private async plan(req: SummaryRequest, settings: AiSettings, prefs: SummarySettings, catchUp?: { firstId: string }): Promise<RunPlan> {
     const providerId: ProviderId | null = req.provider ?? prefs.defaultProvider;
     if (!providerId) throw new Error(NO_PROVIDER);
     // Throws, naming why, while it can't run or is turned off in Settings → AI; so its choice is stored.
     const provider = this.providers.get(providerId, settings);
     const { model, effort } = settings.providers[providerId]!;
-    const input = await this.input(req, settings, prefs, [providerId]);
+    const input = await this.input(req, settings, prefs, [providerId], catchUp);
     const { cheapModel, premiumModel, cheapEffort, premiumEffort } = prefs.jevRouting;
     const route = providerId === ROUTED_PROVIDER && cheapModel && premiumModel && !input.includesLocalOnly ? this.providers.decider(settings, 'modelRouting') : null;
     const jev: RunPlan['jev'] = { ...input.jev, route: route && boundDecider(route, input.channelIds) };
@@ -192,17 +196,29 @@ export class Summarizer {
     const p = await this.plan(req, settings, prefs);
     const [cached] = await this.read<SummaryRow>(`SELECT * FROM ${SUMMARIES_TABLE} WHERE cache_key = ?`, [p.cacheKey]);
     if (cached) return toSummary(cached as SummaryRow);
-    const { providerId, untilTs, channelIds, lines, opts, cacheKey, jev } = p;
+    const started = Date.now();
+    const { sent, model, jevCosts, chunkCount, written } = await this.write(p, settings, prefs, progress);
+    const base = { cacheKey: p.cacheKey, providerId: p.providerId, req, untilTs: p.untilTs, channelIds: p.channelIds, sent: sent.length, skipped: p.lines.length - sent.length, started, trigger, grouping: p.opts.grouping, quiet };
+    // #56: a range with nothing notable needs no summary call.
+    const w = written ?? { headline: NOTHING_NOTABLE, items: [], actions: [], themes: null, usage: null, apiCostUsd: null };
+    return this.store({ ...base, ...w, model, jevCosts, chunkCount });
+  }
+
+  /** Catch up's range, read and written as a summary run is (provider, local-only policy, Jev, chunks and merge), never stored. */
+  async catchUp(req: CatchUpRequest, settings: AiSettings, prefs: SummarySettings): Promise<{ plan: RunPlan; sent: LogLine[]; model: string | null; written: Written | null }> {
+    this.lifetime.throwIfAborted();
+    const range = { sinceTs: req.firstTs, untilTs: req.untilTs, channelIds: [req.channelId] };
+    const plan = await this.plan(range, settings, prefs, { firstId: req.firstId });
+    return { plan, ...(await this.write(plan, settings, prefs, () => undefined)) };
+  }
+
+  /** The planned log after Jev's steps, written by the planned (or routed) model; `written` is null when nothing is left to send. */
+  private async write(p: RunPlan, settings: AiSettings, prefs: SummarySettings, progress: Progress) {
+    const { providerId, jev } = p;
     const { cheapModel, premiumModel, cheapEffort, premiumEffort } = prefs.jevRouting;
     let { provider, model, effort } = p;
-
-    const started = Date.now();
     const { sent, jevCosts } = await prepareLog(p.afterRules, jev, progress, this.lifetime);
-    const base = { cacheKey, providerId, req, untilTs, channelIds, sent: sent.length, skipped: lines.length - sent.length, started, trigger, grouping: opts.grouping, quiet };
-    // #56: a range with nothing notable needs no summary call.
-    if (!sent.length) {
-      return this.store({ ...base, model, headline: NOTHING_NOTABLE, items: [], actions: [], themes: null, jevCosts, usage: null, apiCostUsd: null, chunkCount: 0 });
-    }
+    if (!sent.length) return { sent, model, jevCosts, chunkCount: 0, written: null };
     if (jev.route) {
       progress('routing', 0, 0);
       const r = await rateComplexity(jev.route, sent);
@@ -216,8 +232,9 @@ export class Summarizer {
       }
     }
     const { chunks, jevCosts: chunkCosts } = await chunkLog(sent, provider.maxInputChars, jev.chunk, this.lifetime);
-    const w = await writeSummary({ provider, model, effort, channelIds, lines, sent, chunks, opts, untilTs, jev }, progress, this.lifetime);
-    return this.store({ ...base, ...w, model, jevCosts: [...jevCosts, ...chunkCosts, ...w.jevCosts], chunkCount: chunks.length });
+    const { channelIds, lines, opts, untilTs } = p;
+    const written = await writeSummary({ provider, model, effort, channelIds, lines, sent, chunks, opts, untilTs, jev }, progress, this.lifetime);
+    return { sent, model, jevCosts: [...jevCosts, ...chunkCosts, ...written.jevCosts], chunkCount: chunks.length, written };
   }
 
   private async store(r: NewSummary & { chunkCount: number; quiet: boolean }): Promise<Summary> {
