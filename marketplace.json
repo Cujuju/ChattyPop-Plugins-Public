@@ -868,6 +868,13 @@
       "description": "The Analytics panel: message counts by person, day, hour and channel.",
       "releases": [
         {
+          "version": "1.28.0",
+          "tag": "stats-v1.28.0",
+          "asset": "stats-1.28.0.tar.gz",
+          "sha256": "63f422f2cdff1a27e7e798a9849db4a65b2816b3e849b0636b8664b66d86fc53",
+          "sdk": "4.18.0"
+        },
+        {
           "version": "1.27.4",
           "tag": "stats-v1.27.4",
           "asset": "stats-1.27.4.tar.gz",
