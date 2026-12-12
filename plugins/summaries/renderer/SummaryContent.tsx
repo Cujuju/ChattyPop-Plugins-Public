@@ -62,6 +62,24 @@ export function flagOf(item: SummaryItem): keyof typeof FLAG_TEXT | null {
   return (c.confidence ?? 0) >= CITATION_FLAG_CONFIDENCE ? c.verdict : null;
 }
 
+export function CitationFlag(props: { item: SummaryItem }) {
+  return (
+    <Show when={flagOf(props.item)}>
+      {(f) => (
+        <span
+          class={`${styles.flag} ${look.status} ${look.text}`}
+          {...CHIP}
+          data-tint={FLAG_TINT[f()]}
+          data-verdict={f()}
+          title="Jev's check of this point against the messages it cites"
+        >
+          {FLAG_TEXT[f()]}
+        </span>
+      )}
+    </Show>
+  );
+}
+
 /** Tokens: each run that called a model says what it used, or that its provider didn't report it. */
 export function tokenParts(s: Summary): string[] {
   const u = s.usage;
@@ -156,19 +174,7 @@ export function SummaryContent(props: { summary: Summary; withDay: boolean; sour
                 {(item) => (
                   <li class={`${styles.item} ${look.numbered} ${look.text}`} {...POINT} data-tone="secondary">
                     <PointParts item={item} summary={s()} withDay={props.withDay} sourcesOpen={props.sourcesOpen} />
-                    <Show when={flagOf(item)}>
-                      {(f) => (
-                        <span
-                          class={`${styles.flag} ${look.status} ${look.text}`}
-                          {...CHIP}
-                          data-tint={FLAG_TINT[f()]}
-                          data-verdict={f()}
-                          title="Jev's check of this point against the messages it cites"
-                        >
-                          {FLAG_TEXT[f()]}
-                        </span>
-                      )}
-                    </Show>
+                    <CitationFlag item={item} />
                   </li>
                 )}
               </For>

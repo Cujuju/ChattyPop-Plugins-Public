@@ -3,6 +3,7 @@ import type { TokenUsage } from '@plugin-sdk/shared';
 import type { DecisionProvider, PluginCompletionRequest, PluginProvider } from '@plugin-sdk/core';
 import { chosenModel, sumCosts } from '@plugin-sdk/core';
 import type { Citation, SummaryItem, SummaryPart, SummaryProgress, SummaryTheme } from '../shared/types';
+import type { CatchUpSection } from '../shared/catchUp';
 import { checkCitations, skipFiller, type LogLine } from './summaryJev';
 import { linkMarked, peopleByName, peopleByTag, unmarked } from './people';
 import { mergePrompt, partialText, schemaFor, systemPrompt, wholePoint, type Draft, type DraftPart, type PromptOptions } from './summaryPrompt';
@@ -49,10 +50,13 @@ export async function chunkLog(sent: LogLine[], maxChars: number, chunkJev: Deci
   return { chunks: c.chunks, jevCosts: c.costUsd === null ? [] : [c.costUsd] };
 }
 
+/** A point as written; a catch-up's carries its section. */
+export type WrittenItem = SummaryItem & { section?: CatchUpSection };
+
 /** What one model wrote from the prepared log, linked, checked and themed. */
 export interface Written {
   headline: string;
-  items: SummaryItem[];
+  items: WrittenItem[];
   actions: SummaryItem[];
   themes: SummaryTheme[] | null;
   /** Summed over every call; null when no call reported usage. */
@@ -126,7 +130,7 @@ export async function writeSummary(
     text: link(p.text),
     citations: p.refs.map((r) => byRef.get(r.trim())).filter((c): c is Citation => c !== undefined),
   });
-  const items = final.items.map((p): SummaryItem => ({ parts: p.parts.map(cited) }));
+  const items = final.items.map((p): WrittenItem => ({ parts: p.parts.map(cited), ...(p.section && { section: p.section }) }));
   const actions = opts.actionItems ? (final.actions ?? []).map((a): SummaryItem => ({ parts: [cited(a)] })) : [];
   if (w.jev.check) {
     progress('checking', chunks.length, chunks.length);

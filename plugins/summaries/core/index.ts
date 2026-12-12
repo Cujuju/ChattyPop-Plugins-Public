@@ -6,6 +6,7 @@ import { withRuleOptions } from '../shared/settings';
 import type { SummaryEvent } from '../shared/types';
 import { Summarizer } from './summarize';
 import { Comparer } from './compare';
+import { catchUp } from './catchUp';
 import { registerSummaryKinds, SUMMARIZE_ACTION } from './kinds';
 import { summaryFailures } from './failures';
 import { migrateAutoSummaries } from './autoSummaries';
@@ -80,6 +81,7 @@ export function activateSummaries(ctx: CoreContext<typeof plugin>) {
     comparisons: () => comparer.list(),
     comparison: (id) => comparer.get(id),
     deleteComparison: (id) => comparer.delete(id),
+    catchUp: (request) => catchUp(summarizer, request, ctx.ai.settings(), prefs()),
   });
   migrateAutoSummaries(ctx, Date.now(), ctx.session.lastSeenAt());
   void estimateMissingCosts(ctx.storage.db, ctx.ai.apiCost);

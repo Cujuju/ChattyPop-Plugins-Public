@@ -1,6 +1,7 @@
 // Summaries: archived recaps, scheduled rules, citations and notifications.
 import { defineChannels, definePlugin, definePreference, finiteOr, type AppUsage, type ProviderId } from '@plugin-sdk/shared';
 import { decodePrompts, decodeSpending } from './calls';
+import type { CatchUpRequest, CatchUpResult } from './catchUp';
 import { decodeComparisonId, decodeCompareRequest, decodeNoArgs, type Comparison, type ComparisonHead, type CompareProgress, type CompareRequest } from './compare';
 import { summarize } from './rules';
 import { SUMMARY_FEATURES, SUMMARY_QUERIES } from './queries';
@@ -33,6 +34,14 @@ export interface SummaryCalls {
   comparisons(): ComparisonHead[];
   comparison(id: number): Comparison | null;
   deleteComparison(id: number): boolean;
+  /** Recaps the Archive unread banner's range once synced; nothing is stored or announced. */
+  catchUp(request: CatchUpRequest): Promise<CatchUpResult>;
+}
+
+/** Main's calls, from desktop windows. */
+export interface SummaryMainCalls {
+  /** Resolves once `channelId`'s history reaches back to `sinceTs`; throws why when sync stops or fails first. */
+  syncBackTo(channelId: string, sinceTs: number): Promise<void>;
 }
 
 /** Run progress and results; main only receives events that may notify. */
@@ -64,10 +73,10 @@ export const plugin = definePlugin({
   manifest: {
     id: 'summaries',
     name: 'Summaries',
-    version: '1.45.2',
+    version: '1.46.0',
     description: 'Cited recaps of archived conversations, on demand or on a schedule.',
   },
-  channels: defineChannels<{ core: SummaryCalls; events: SummaryEvents }>()({
+  channels: defineChannels<{ core: SummaryCalls; main: SummaryMainCalls; events: SummaryEvents }>()({
     core: {
       // A run stores its summary and spends the owner's AI plan.
       summarize: { audiences: ['renderer', 'phone'], syncReads: { reason: 'Indexed per-message or stored-result lookups within the shared Core budget.' }, writes: true, decode: decodeSummaryRequest },
@@ -87,7 +96,10 @@ export const plugin = definePlugin({
       comparisons: { audiences: ['renderer', 'phone'], reads: true, writes: false },
       comparison: { audiences: ['renderer', 'phone'], reads: true, writes: false, decode: decodeComparisonId },
       deleteComparison: { audiences: ['renderer', 'phone'], writes: true, decode: decodeComparisonId },
+      // Spends the owner's AI plan; stores nothing.
+      catchUp: { audiences: ['renderer'], syncReads: { reason: 'Indexed per-message or stored-result lookups within the shared Core budget.' } },
     },
+    main: { syncBackTo: ['renderer'] },
     events: {
       progress: ['renderer', 'phone'],
       added: ['renderer', 'phone'],
@@ -149,6 +161,7 @@ export const plugin = definePlugin({
   archiveRefs: { summaries: { channels: 'channel_ids' }, comparisons: { channels: 'channel_ids' } },
   slots: {
     statusBar: [{ id: 'status', after: 'disk' }],
+    archiveUnread: [{ id: 'catchUp' }],
     phoneSections: [{ id: 'summary', before: 'archive' }],
     ruleTemplates: [
       { id: 'digest', after: 'tags.tags' },

@@ -1,6 +1,7 @@
 // Summary prompts, schema and partial-run merging.
 import { DEFAULT_SUMMARY_PROMPTS, fillSummaryPrompt, type SummaryPromptKind, type SummaryPromptPlaceholder, type SummaryPromptTemplates } from '../shared/prompts';
 import { SUMMARY_BULLETS, type SummaryGrouping, type SummaryLength } from '../shared/settings';
+import { CATCH_UP_SECTIONS, type CatchUpSection } from '../shared/catchUp';
 import type { ThemeDraft } from './summaryShape';
 
 /** Bump when prompts or schema change: cached summaries under the old version are not reused. */
@@ -23,6 +24,8 @@ export interface PromptOptions {
   themes: boolean;
   /** The owner's templates (a rule's own over the global ones); null = default. */
   templates: SummaryPromptTemplates;
+  /** Catch up: each point under one of CATCH_UP_SECTIONS. Absent for summaries, so their cache keys are unchanged. */
+  catchUp?: true;
 }
 
 /** Text with the refs of the messages it covers: a point's part, or an action. */
@@ -33,6 +36,8 @@ export interface DraftPart {
 
 export interface DraftPoint {
   parts: DraftPart[];
+  /** Catch up's points only. */
+  section?: CatchUpSection;
 }
 
 export interface Draft {
@@ -53,6 +58,15 @@ const POINTS = {
   type: 'array',
   items: { type: 'object', additionalProperties: false, required: ['parts'], properties: { parts: { type: 'array', items: PART } } },
 };
+const SECTIONED_POINTS = {
+  type: 'array',
+  items: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['section', 'parts'],
+    properties: { section: { type: 'string', enum: [...CATCH_UP_SECTIONS] }, parts: { type: 'array', items: PART } },
+  },
+};
 const ACTIONS = { type: 'array', items: PART };
 const THEMES = {
   type: 'array',
@@ -65,7 +79,7 @@ export function schemaFor(o: PromptOptions): Record<string, unknown> {
     type: 'object',
     additionalProperties: false,
     required: ['headline', 'items', ...(o.actionItems ? ['actions'] : []), ...(o.themes ? ['themes'] : [])],
-    properties: { headline: { type: 'string' }, items: POINTS, ...(o.actionItems ? { actions: ACTIONS } : {}), ...(o.themes ? { themes: THEMES } : {}) },
+    properties: { headline: { type: 'string' }, items: o.catchUp ? SECTIONED_POINTS : POINTS, ...(o.actionItems ? { actions: ACTIONS } : {}), ...(o.themes ? { themes: THEMES } : {}) },
   };
 }
 
@@ -85,7 +99,19 @@ const DEPTH: Record<SummaryLength, string> = {
     'Each bullet: a short paragraph (three to six sentences): who said what, the specifics (names, numbers, dates, versions, prices, links), the reasoning and any disagreement, what was decided and what is still open. Quote a short phrase when the exact wording matters.',
 };
 
+/** How the reader appears in the log; empty until the signed-in user is known. */
+const readerNames = (o: PromptOptions): string => (o.reader?.length ? o.reader.map((n) => `"${n}"`).join(' or ') : '');
+
+/** Catch up's sections; "For you" only when the reader is known, so who is addressed is never guessed. */
+function catchUpRule(o: PromptOptions): string {
+  const forYou = readerNames(o)
+    ? `"For you": questions, requests or mentions put directly to the reader, who appears in the log as ${readerNames(o)}.`
+    : 'Leave "For you" empty: the reader is unknown.';
+  return `then bullets, each in one section (a partial summary shows each bullet's section in brackets: keep it). ${forYou} "Decisions": what was settled or agreed. "Discussions": one bullet per distinct conversation. "Shared content": noteworthy links, files and media, and what they are. A section may have no bullets.`;
+}
+
 function bulletRule(o: PromptOptions): string {
+  if (o.catchUp) return catchUpRule(o);
   const b = SUMMARY_BULLETS[o.length];
   return o.grouping === 'channel'
     ? `then ${b.perChannel[0]}-${b.perChannel[1]} bullets for each channel with meaningful activity. Each bullet is about one channel and cites only its messages; write a channel's bullets together in the order things happened, channels in the order they became active.`
@@ -94,7 +120,7 @@ function bulletRule(o: PromptOptions): string {
 
 function actionRule(o: PromptOptions): string {
   if (!o.actionItems) return '';
-  const who = o.reader?.length ? ` The reader appears in the log as ${o.reader.map((n) => `"${n}"`).join(' or ')}.` : '';
+  const who = readerNames(o) ? ` The reader appears in the log as ${readerNames(o)}.` : '';
   return `Under "actions", list what needs the reader: questions or requests put to them or to everyone, deadlines and events (with their date), and decisions waiting on their input.${who}
 One line each, starting with a verb, saying who is asking and by when, citing refs like the bullets. Leave out anything the log shows was already answered or done; leave the list empty when nothing needs them.`;
 }
@@ -146,7 +172,7 @@ export function partialText(d: Draft, part: number, channelOf: (ref: string) => 
   const cited = (p: DraftPart): string => `${p.text} [${p.refs.join(', ')}]`;
   const line = (p: DraftPoint): string => {
     const ch = grouping === 'channel' ? channelOf(p.parts[0]?.refs[0]?.trim() ?? '') : undefined;
-    return `- ${ch ? `#${ch}: ` : ''}${p.parts.map(cited).join(' ')}`;
+    return `- ${p.section ? `[${p.section}] ` : ''}${ch ? `#${ch}: ` : ''}${p.parts.map(cited).join(' ')}`;
   };
   const actions = d.actions?.length ? `\nActions:\n${d.actions.map((a) => `- ${cited(a)}`).join('\n')}` : '';
   const themes = d.themes?.length ? `\nThemes: ${d.themes.map((t) => `${t.title} (${t.description})`).join('; ')}` : '';

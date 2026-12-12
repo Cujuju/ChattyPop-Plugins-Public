@@ -133,11 +133,12 @@ export function fakeRegistry(
   db: () => Db,
   json: (req: CompletionRequest, s: AiSettings) => unknown,
   decider: SummaryProviders['decider'] = () => null,
+  maxInputChars = FAKE_PROVIDER_MAX_INPUT_CHARS,
 ): { calls: CompletionRequest[]; registry: SummaryProviders } {
   const calls: CompletionRequest[] = [];
   const get = (id: ProviderId, s: AiSettings): LlmProvider => ({
     id,
-    maxInputChars: FAKE_PROVIDER_MAX_INPUT_CHARS,
+    maxInputChars,
     complete: async (req) => {
       calls.push(req);
       return { text: '', json: json(req, s) };
