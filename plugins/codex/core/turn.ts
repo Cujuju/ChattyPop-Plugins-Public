@@ -3,7 +3,7 @@ import type { CodexConnection } from './connection';
 import { handleToolCalls } from './toolCalls';
 
 interface Turn { id: string; status: string; error: { message?: string } | null }
-interface ThreadItem { id: string; type: string; text?: string }
+export interface ThreadItem { id: string; type: string; text?: string; results?: unknown }
 /** Input includes cached tokens; output includes reasoning. Totals include every round in the ephemeral thread. */
 interface TokenUsage {
   inputTokens: number;
@@ -15,7 +15,8 @@ type Connection = Awaited<ReturnType<CodexConnection['connect']>>;
 const dataUrl = (image: CompletionImage): string => `data:${image.mediaType};base64,${image.data}`;
 const TOOL_CANCELLED = 'The completion ended before this tool call finished.';
 
-export async function completeTurn(owner: CodexConnection, connection: Connection, threadId: string, req: CompletionRequest): Promise<{
+/** onItem sees every item the thread completes (a webSearch item is a web call's work). */
+export async function completeTurn(owner: CodexConnection, connection: Connection, threadId: string, req: CompletionRequest, onItem?: (item: ThreadItem) => void): Promise<{
   text: string; total?: TokenUsage; largestPromptTokens: number;
 }> {
   const lifetime = new AbortController();
@@ -69,7 +70,9 @@ export async function completeTurn(owner: CodexConnection, connection: Connectio
   });
   on('item/completed', (params) => {
     const value = params as { threadId: string; item: ThreadItem };
-    if (value.threadId !== threadId || value.item.type !== 'agentMessage' || value.item.text === undefined) return;
+    if (value.threadId !== threadId) return;
+    onItem?.(value.item);
+    if (value.item.type !== 'agentMessage' || value.item.text === undefined) return;
     text = value.item.text;
     if (!joined) return;
     if (!streamed.delete(value.item.id)) answer.push(text);

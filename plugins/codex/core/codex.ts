@@ -11,9 +11,12 @@ import {
   type PlanUsageWindow,
   type PriceAtApiRates,
   type ProviderAccount,
+  type WebRequest,
+  type WebResult,
+  type WebSource,
 } from '@plugin-sdk/core';
 import { API_KEY_PROVIDER, CodexConnection } from './connection';
-import { completeTurn } from './turn';
+import { completeTurn, type ThreadItem } from './turn';
 
 /** The CLI it drives. */
 export const CODEX_CLI: CliSpec = { bin: 'codex', npm: '@openai/codex', name: 'Codex CLI' };
@@ -59,9 +62,24 @@ const READ_ONLY_THREAD_CONFIG = {
   plugins: {},
   project_doc_max_bytes: 0,
   notify: [],
-  tools: { web_search: false },
+  // Top-level `web_search` is the switch: StockApp's live probe (codex 0.164.0) found `tools.web_search: false` ignored.
+  web_search: 'disabled',
   features: Object.fromEntries(UNUSED_FEATURES.map((f) => [f, false])),
 };
+/** One owner-approved web search: the same lockdown with Codex's hosted search live. */
+const WEB_SEARCH_THREAD_CONFIG = { ...READ_ONLY_THREAD_CONFIG, web_search: 'live' };
+const WEB_SEARCH_SYSTEM = 'Search the web for the user message with web search, then answer from the results.';
+
+/** Pages from webSearch items' `results` (live: `{url, title, snippet, domain}`); entries without a url are skipped. */
+function webSearchSources(items: readonly ThreadItem[]): WebSource[] {
+  const sources = new Map<string, WebSource>();
+  for (const entry of items.flatMap((item) => (Array.isArray(item.results) ? item.results : []))) {
+    const page = entry as { url?: unknown; title?: unknown } | null;
+    if (typeof page?.url !== 'string' || !page.url || sources.has(page.url)) continue;
+    sources.set(page.url, { url: page.url, title: typeof page.title === 'string' && page.title ? page.title : null });
+  }
+  return [...sources.values()];
+}
 
 /** Disabled multi_agent feature adds unused completion-thread context. */
 const HIDDEN_EFFORTS: ReadonlySet<string> = new Set(['ultra']);
@@ -100,7 +118,23 @@ export class CodexProvider implements LlmProvider {
     this.connection = new CodexConnection(CODEX_CLI, CLIENT_INFO, account);
   }
 
-  async complete(req: CompletionRequest): Promise<CompletionResult> {
+  complete(req: CompletionRequest): Promise<CompletionResult> {
+    return this.run(req, READ_ONLY_THREAD_CONFIG);
+  }
+
+  /** Search only. Codex's hosted search has no use cap; the thread's one prompt is the approved query alone. */
+  async web(req: WebRequest): Promise<WebResult> {
+    const { action } = req;
+    if (action.kind !== 'search') throw new Error('Codex cannot read a single web page.');
+    const searches: ThreadItem[] = [];
+    const { text, usage, apiCostUsd } = await this.run({ system: WEB_SEARCH_SYSTEM, prompt: action.query,
+      ...(req.model ? { model: req.model } : {}), ...(req.effort ? { effort: req.effort } : {}), ...(req.signal ? { signal: req.signal } : {}) },
+    WEB_SEARCH_THREAD_CONFIG, (item) => { if (item.type === 'webSearch') searches.push(item); });
+    if (!searches.length) throw new Error('Codex answered without searching the web.');
+    return { text, sources: webSearchSources(searches), ...(usage ? { usage } : {}), ...(apiCostUsd !== undefined ? { apiCostUsd } : {}) };
+  }
+
+  private async run(req: CompletionRequest, config: typeof READ_ONLY_THREAD_CONFIG, onItem?: (item: ThreadItem) => void): Promise<CompletionResult> {
     req.signal?.throwIfAborted();
     const connection = await this.connection.connect();
     this.connection.assertCurrent(connection);
@@ -112,7 +146,7 @@ export class CodexProvider implements LlmProvider {
       approvalPolicy: 'never',
       ephemeral: true,
       baseInstructions: req.system,
-      config: READ_ONLY_THREAD_CONFIG,
+      config,
       ...(req.model ? { model: req.model } : {}),
       ...(req.tools ? { dynamicTools: req.tools.map((tool) => ({
         type: 'function', name: tool.name, description: tool.description, inputSchema: tool.parameters,
@@ -121,7 +155,7 @@ export class CodexProvider implements LlmProvider {
 
     this.connection.assertCurrent(connection);
     if (connection.key && modelProvider !== API_KEY_PROVIDER) throw new Error('Codex did not select your API key provider. The request was stopped.');
-    const { text, total, largestPromptTokens } = await completeTurn(this.connection, connection, thread.id, req);
+    const { text, total, largestPromptTokens } = await completeTurn(this.connection, connection, thread.id, req, onItem);
     this.connection.assertCurrent(connection);
     req.signal?.throwIfAborted();
     const json = req.schema ? { json: JSON.parse(text) } : {};
