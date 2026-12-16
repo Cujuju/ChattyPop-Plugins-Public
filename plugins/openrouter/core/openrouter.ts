@@ -14,8 +14,11 @@ import {
   type OpenRouterKeyReader,
   type PlanUsageWindow,
   type PluginFetch,
+  type WebRequest,
+  type WebResult,
 } from '@plugin-sdk/core';
 import { streamCompletion, type ChatMessage } from './stream';
+import { openRouterWeb } from './web';
 
 /** Public catalogue; no key needed to list models. */
 const LIST_TIMEOUT_MS = 5000;
@@ -135,6 +138,12 @@ export class OpenRouterProvider implements LlmProvider {
     const usage = u ? { inputTokens: u.prompt_tokens, cachedInputTokens: u.prompt_tokens_details?.cached_tokens ?? 0, outputTokens: u.completion_tokens } : undefined;
     const apiCostUsd = u?.cost;
     return { text, ...(usage ? { usage } : {}), ...(apiCostUsd !== undefined ? { apiCostUsd } : {}), ...(req.schema ? { json: JSON.parse(text) } : {}) };
+  }
+
+  /** One search or page read with OpenRouter's server tool, paid by the key that pays for the model. */
+  web(req: WebRequest): Promise<WebResult> {
+    const model = req.model ?? this.model;
+    return openRouterWeb(this.net, this.keyFor(model), model, req);
   }
 
   /** The paying key's own cap as one meter (account credits need a management key, which ChattyPop doesn't hold). */
