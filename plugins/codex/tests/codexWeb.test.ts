@@ -28,7 +28,7 @@ describe('Codex web search', () => {
     const c = await harness();
     const result = c.provider.web({ action: { kind: 'search', query: 'solid signals' }, effort: 'high' });
     const [thread] = await c.threads();
-    await c.notify('item/completed', { threadId: thread, turnId: `turn-${thread}`, completedAtMs: 0, item: { id: 'search', type: 'webSearch',
+    await c.notify('item/completed', { threadId: thread, turnId: `turn-${thread}`, completedAtMs: 0, item: { id: 'search', type: 'webSearch', action: { type: 'search', query: 'solid signals' },
       results: [{ url: 'https://a.example/', title: 'A' }, { url: 'https://a.example/', title: 'dup' }, { title: 'no url' }] } });
     await c.notify('item/completed', { threadId: 'other', turnId: 'x', completedAtMs: 0, item: { id: 's2', type: 'webSearch', results: [{ url: 'https://b.example/' }] } });
     await c.message(thread!, 'From the web.');
@@ -42,10 +42,11 @@ describe('Codex web search', () => {
     });
   });
 
-  it('fails an answer given without searching, and refuses a page read', async () => {
+  it('fails an answer given without a search action (a page read alone), and refuses a page read', async () => {
     const c = await harness();
     const result = expect(c.provider.web({ action: { kind: 'search', query: 'q' } })).rejects.toThrow('Codex answered without searching the web.');
     const [thread] = await c.threads();
+    await c.notify('item/completed', { threadId: thread, turnId: `turn-${thread}`, completedAtMs: 0, item: { id: 'open', type: 'webSearch', action: { type: 'openPage', url: 'https://a.example/' } } });
     await c.message(thread!, 'From memory.');
     await c.finish(thread!);
     await result;

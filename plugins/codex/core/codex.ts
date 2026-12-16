@@ -130,7 +130,8 @@ export class CodexProvider implements LlmProvider {
     const { text, usage, apiCostUsd } = await this.run({ system: WEB_SEARCH_SYSTEM, prompt: action.query,
       ...(req.model ? { model: req.model } : {}), ...(req.effort ? { effort: req.effort } : {}), ...(req.signal ? { signal: req.signal } : {}) },
     WEB_SEARCH_THREAD_CONFIG, (item) => { if (item.type === 'webSearch') searches.push(item); });
-    if (!searches.length) throw new Error('Codex answered without searching the web.');
+    // A page read alone is not the search the owner approved.
+    if (!searches.some((item) => item.action?.type === 'search')) throw new Error('Codex answered without searching the web.');
     return { text, sources: webSearchSources(searches), ...(usage ? { usage } : {}), ...(apiCostUsd !== undefined ? { apiCostUsd } : {}) };
   }
 

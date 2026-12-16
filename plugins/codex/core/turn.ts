@@ -3,7 +3,9 @@ import type { CodexConnection } from './connection';
 import { handleToolCalls } from './toolCalls';
 
 interface Turn { id: string; status: string; error: { message?: string } | null }
-export interface ThreadItem { id: string; type: string; text?: string; results?: unknown }
+export interface ThreadItem { id: string; type: string; text?: string; results?: unknown;
+  /** webSearch items: what the step did; "search" runs a query, "openPage"/"findInPage" read a page. */
+  action?: { type?: string } | null }
 /** Input includes cached tokens; output includes reasoning. Totals include every round in the ephemeral thread. */
 interface TokenUsage {
   inputTokens: number;
