@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { plugin } from '../shared';
 import { KEY, MODEL, scripted } from './streamFixture';
 
-const answer = (message: object, finish = 'stop') => Response.json({
+const answer = (message: object, finish = 'stop', executed = 1) => Response.json({
   choices: [{ finish_reason: finish, message: { content: 'From the web.', ...message } }],
-  usage: { prompt_tokens: 10, completion_tokens: 3, cost: 0.004 },
+  usage: { prompt_tokens: 10, completion_tokens: 3, cost: 0.004, ...(executed ? { server_tool_use_details: { tool_calls_executed: executed } } : {}) },
 });
 
 describe('OpenRouter web', () => {
@@ -19,7 +19,7 @@ describe('OpenRouter web', () => {
     await expect(provider.web!({ action: { kind: 'search', query: 'solid signals' }, effort: 'low' })).resolves.toEqual({
       text: 'From the web.', sources: [{ url: 'https://a.example/', title: 'A' }], usage: { inputTokens: 10, cachedInputTokens: 0, outputTokens: 3 }, apiCostUsd: 0.004,
     });
-    expect(bodies).toEqual([{ model: MODEL, reasoning: { effort: 'low' }, tools: [{ type: 'openrouter:web_search', parameters: { max_uses: 1 } }],
+    expect(bodies).toEqual([{ model: MODEL, reasoning: { effort: 'low' }, tools: [{ type: 'openrouter:web_search', parameters: { engine: 'exa', max_uses: 1 } }],
       messages: [{ role: 'system', content: expect.stringMatching(/^Search the web once/) }, { role: 'user', content: 'solid signals' }] }]);
     expect(auths).toEqual([`Bearer ${KEY.key}`]);
   });
@@ -27,7 +27,7 @@ describe('OpenRouter web', () => {
   it('fetches only the approved URL\'s domain', async () => {
     const { provider, bodies } = scripted([answer({})]);
     await expect(provider.web!({ action: { kind: 'fetch', url: 'https://a.example/page' } })).resolves.toMatchObject({ text: 'From the web.', sources: [] });
-    expect((bodies[0] as { tools: unknown }).tools).toEqual([{ type: 'openrouter:web_fetch', parameters: { max_uses: 1, allowed_domains: ['a.example'] } }]);
+    expect((bodies[0] as { tools: unknown }).tools).toEqual([{ type: 'openrouter:web_fetch', parameters: { engine: 'openrouter', max_uses: 1, allowed_domains: ['a.example'] } }]);
   });
 
   it('fails an unfinished answer or one asking for another tool', async () => {
@@ -35,5 +35,12 @@ describe('OpenRouter web', () => {
     await expect(stopped.provider.web!({ action: { kind: 'search', query: 'q' } })).rejects.toThrow('did not finish');
     const asked = scripted([answer({ tool_calls: [{ id: 'x' }] })]);
     await expect(asked.provider.web!({ action: { kind: 'search', query: 'q' } })).rejects.toThrow('a tool this web call does not offer');
+  });
+
+  it('fails an answer from memory: no server tool ran', async () => {
+    for (const action of [{ kind: 'search', query: 'q' }, { kind: 'fetch', url: 'https://a.example/' }] as const) {
+      const { provider } = scripted([answer({}, 'stop', 0)]);
+      await expect(provider.web!({ action })).rejects.toThrow(`without running the web ${action.kind}`);
+    }
   });
 });
