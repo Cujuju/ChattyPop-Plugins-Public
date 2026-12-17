@@ -3,8 +3,9 @@ import { accountEnv, API_KEY_ENV } from './accountEnv';
 import { modelFacts } from './modelFacts';
 import { completionAnswer } from './completionAnswer';
 import { completionTools } from './completionTools';
+import { WEB_SYSTEM, webBuiltin } from './web';
 import { tmpdir } from 'node:os';
-import { query, type ApiKeySource, type EffortLevel, type Options, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import { query, type ApiKeySource, type EffortLevel, type Options, type SDKMessage, type SDKResultSuccess, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { MS_PER_DAY, MS_PER_HOUR } from '@plugin-sdk/shared';
 import {
   HOSTED_MAX_INPUT_CHARS,
@@ -20,6 +21,8 @@ import {
   type ModelOption,
   type PlanUsageWindow,
   type ProviderAccount,
+  type WebRequest,
+  type WebResult,
 } from '@plugin-sdk/core';
 
 /** The CLI it drives. */
@@ -88,40 +91,60 @@ export class ClaudeProvider implements LlmProvider {
   }
 
   async complete(req: CompletionRequest): Promise<CompletionResult> {
-    const key = this.account.auth === 'apiKey' ? this.account.apiKey() : null;
-    let verifiedKeySource = key === null;
-    const abortController = new AbortController();
-    const abort = (): void => abortController.abort(req.signal?.reason);
-    req.signal?.addEventListener('abort', abort, { once: true });
-    if (req.signal?.aborted) abort();
+    let settled = false;
     const onEvent: CompletionRequest['onEvent'] = req.onEvent ? (event) => {
-      if (!abortController.signal.aborted) req.onEvent?.(event);
+      if (!settled && !req.signal?.aborted) req.onEvent?.(event);
     } : undefined;
     const joined = req.tools !== undefined || onEvent !== undefined || (!req.schema && req.history !== undefined);
     const answer = completionAnswer(onEvent);
+    const text = historyTranscript(req.history, req.prompt);
+    const { result, usage, apiCostUsd } = await this.run(req.images?.length ? withImages(text, req.images) : text, req.signal, (signal) => ({
+      systemPrompt: req.system,
+      maxTurns: req.schema ? MAX_TURNS_WITH_SCHEMA : MAX_TURNS_TEXT,
+      ...(req.tools ? completionTools({ ...req, onEvent }, signal) : {}),
+      ...(onEvent ? { includePartialMessages: true } : {}),
+      ...(req.model ? { model: req.model } : {}),
+      // Levels come from the model's supportedEffortLevels (listModels).
+      ...(req.effort ? { effort: req.effort as EffortLevel } : {}),
+      ...(req.schema ? { outputFormat: { type: 'json_schema', schema: req.schema } } : {}),
+    }), {
+      accept: joined ? (msg) => answer.accept(msg) : undefined,
+      maxTurns: req.tools ? `Claude kept looking things up past its limit of ${req.maxToolCalls} lookups.` : undefined,
+    }).finally(() => { settled = true; });
+    return { text: joined ? answer.text : result.result, usage, apiCostUsd, ...(req.schema ? { json: result.structured_output } : {}) };
+  }
+
+  /** One isolated query whose only tool is the action's built-in, used once; the prompt is the approved text alone. */
+  async web(req: WebRequest): Promise<WebResult> {
+    const { action } = req;
+    const builtin = webBuiltin(action);
+    const { result, usage, apiCostUsd } = await this.run(action.kind === 'search' ? action.query : action.url, req.signal, () => ({
+      systemPrompt: WEB_SYSTEM[action.kind],
+      ...builtin.options,
+      ...(req.model ? { model: req.model } : {}),
+      ...(req.effort ? { effort: req.effort as EffortLevel } : {}),
+    }));
+    const sources = builtin.sources();
+    if (sources === null) throw new Error(`Claude ran no web ${action.kind}.`);
+    return { text: result.result, sources, usage, apiCostUsd };
+  }
+
+  /** Runs one query to its successful result: verifies an API key's use, cancels with `signal`, and never echoes the key. */
+  private async run(prompt: string | AsyncIterable<SDKUserMessage>, given: AbortSignal | undefined, options: (signal: AbortSignal) => Partial<Options>,
+    on: { accept?: (msg: SDKMessage) => void; maxTurns?: string } = {}): Promise<{ result: SDKResultSuccess } & Pick<CompletionResult, 'usage' | 'apiCostUsd'>> {
+    const key = this.account.auth === 'apiKey' ? this.account.apiKey() : null;
+    let verifiedKeySource = key === null;
+    const abortController = new AbortController();
+    const abort = (): void => abortController.abort(given?.reason);
+    given?.addEventListener('abort', abort, { once: true });
+    if (given?.aborted) abort();
     let q: ReturnType<typeof query> | undefined;
     try {
       abortController.signal.throwIfAborted();
-      const text = historyTranscript(req.history, req.prompt);
-      const prompt = req.images?.length ? withImages(text, req.images) : text;
-      const options = await this.baseOptions(key);
+      const base = await this.baseOptions(key);
       abortController.signal.throwIfAborted();
       if (this.disposed) throw new ProviderUnavailableError('Claude was turned off.');
-      q = query({
-        prompt,
-        options: {
-          ...options,
-          systemPrompt: req.system,
-          maxTurns: req.schema ? MAX_TURNS_WITH_SCHEMA : MAX_TURNS_TEXT,
-          abortController,
-          ...(req.tools ? completionTools({ ...req, onEvent }, abortController.signal) : {}),
-          ...(onEvent ? { includePartialMessages: true } : {}),
-          ...(req.model ? { model: req.model } : {}),
-          // Levels come from the model's supportedEffortLevels (listModels).
-          ...(req.effort ? { effort: req.effort as EffortLevel } : {}),
-          ...(req.schema ? { outputFormat: { type: 'json_schema', schema: req.schema } } : {}),
-        },
-      });
+      q = query({ prompt, options: { ...base, ...options(abortController.signal), abortController } });
       this.queries.add(q);
       for await (const msg of q) {
         abortController.signal.throwIfAborted();
@@ -129,12 +152,10 @@ export class ClaudeProvider implements LlmProvider {
           if (msg.apiKeySource !== API_KEY_SOURCE) throw new Error('Claude did not select your API key. The request was stopped.');
           verifiedKeySource = true;
         }
-        if (joined) answer.accept(msg);
+        on.accept?.(msg);
         if (msg.type !== 'result') continue;
         if (!verifiedKeySource) throw new Error('Claude did not confirm your API key. The request was stopped.');
-        if (req.tools && msg.subtype === 'error_max_turns') {
-          throw new Error(`Claude kept looking things up past its limit of ${req.maxToolCalls} lookups.`);
-        }
+        if (on.maxTurns && msg.subtype === 'error_max_turns') throw new Error(on.maxTurns);
         if (msg.subtype !== 'success') throw new Error(`Claude run failed: ${msg.subtype}`);
         // Anthropic reports cache reads/writes apart from input_tokens; all three are prompt tokens.
         const u = msg.usage;
@@ -144,7 +165,7 @@ export class ClaudeProvider implements LlmProvider {
           outputTokens: u.output_tokens,
         };
         // Priced by Claude Code at API list rates, cache writes and reads included, whatever the plan.
-        return { text: joined ? answer.text : msg.result, usage, apiCostUsd: msg.total_cost_usd, ...(req.schema ? { json: msg.structured_output } : {}) };
+        return { result: msg, usage, apiCostUsd: msg.total_cost_usd };
       }
       throw new Error('Claude run ended without a result.');
     } catch (err) {
@@ -153,7 +174,7 @@ export class ClaudeProvider implements LlmProvider {
       throw err;
     } finally {
       abortController.abort();
-      req.signal?.removeEventListener('abort', abort);
+      given?.removeEventListener('abort', abort);
       if (q) {
         this.queries.delete(q);
         q.close();

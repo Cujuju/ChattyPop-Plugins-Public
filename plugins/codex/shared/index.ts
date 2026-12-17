@@ -5,7 +5,7 @@ export const plugin = definePlugin({
   manifest: {
     id: 'codex',
     name: 'ChatGPT (Codex)',
-    version: '1.5.0',
+    version: '1.6.1',
     description: 'ChatGPT as an AI provider, through your own Codex CLI install, sign-in or API key.',
   },
   network: { hosts: ['api.openai.com'] },
@@ -21,6 +21,8 @@ export const plugin = definePlugin({
     // Models whose model list says so read images sent with a prompt.
     images: true,
     tools: true,
+    // Codex's hosted web search; it documents no way to read one approved URL.
+    web: { search: true },
     // Sign-ins and the machine's account can go through the owner's proxy (openai_base_url).
     proxy: true,
     // OpenAI's mark, from Simple Icons (CC0).

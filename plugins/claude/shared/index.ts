@@ -5,7 +5,7 @@ export const plugin = definePlugin({
   manifest: {
     id: 'claude',
     name: 'Claude',
-    version: '1.7.0',
+    version: '1.8.0',
     description: 'Claude as an AI provider, through your own Claude Code install, sign-in or API key.',
   },
   network: { hosts: ['api.anthropic.com'] },
@@ -22,6 +22,8 @@ export const plugin = definePlugin({
     images: true,
     // Request tools run through an isolated SDK MCP server.
     tools: true,
+    // Claude Code's own WebSearch and WebFetch, one approved use per call.
+    web: { search: true, fetch: true },
     // Sign-ins and the machine's account can go through the owner's proxy (ANTHROPIC_BASE_URL).
     proxy: true,
     // Claude's mark, from Simple Icons (CC0).
